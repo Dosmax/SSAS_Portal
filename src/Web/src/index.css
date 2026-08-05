@@ -1,0 +1,119 @@
+:root {
+  /* Corporate design tokens (shared palette across internal portals), lightened per
+     product feedback: --primary is a lighter/livelier blue (same hex as --link) used for
+     interactive accents (focus rings, active indicators) instead of the darker --navy,
+     which is kept only for reference/possible future use, not applied anywhere by
+     default. */
+  --navy: #263548;
+  --navy-hover: #1c2836;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --title-dark: #374151;
+  --accent: #16a34a;
+  --border: #d1d5db;
+  --panel-bg: #f7f8fa;
+  --panel-bg-dark: #eef0f3;
+  --muted: #666666;
+  --link: #2563eb;
+  --red: #dc2626;
+  --red-bg: #fef2f2;
+  --red-border: #fca5a5;
+
+  --text: #222222;
+  --bg: #ffffff;
+  --error: var(--red);
+
+  font: 15px/1.4 system-ui, "Segoe UI", Roboto, sans-serif;
+  /* Light-only theme by design (matches the corporate style guide this palette is drawn
+     from, which defines no dark variant) -- deliberately not "light dark", so the app
+     stays light regardless of OS/browser dark-mode preference. */
+  color-scheme: light;
+  color: var(--text);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 600;
+  color: var(--title-dark);
+}
+
+/* Filled, rounded button as the default look for every plain <button> (toolbar actions,
+   dialog confirm/cancel, etc). Icon-only buttons (action-menu trigger/items, shelf-chip
+   remove, crosstab drill-toggle, model-explorer member-toggle) already carry their own
+   class-based style with higher CSS specificity than this bare-element rule, so they are
+   unaffected and keep their minimal look. No separate secondary/danger variant exists yet
+   -- every button (including Cancel/Delete) gets the same primary fill for now. */
+button {
+  font: inherit;
+  padding: 8px 16px;
+  border: 1px solid var(--primary, #2563eb);
+  border-radius: 6px;
+  background: var(--primary, #2563eb);
+  color: #ffffff;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+button:hover:not(:disabled) {
+  background: var(--primary-hover, #1d4ed8);
+  border-color: var(--primary-hover, #1d4ed8);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--primary-hover, #1d4ed8);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+input[type="text"],
+input[type="search"],
+input[type="number"],
+input[type="email"],
+select,
+textarea {
+  font: inherit;
+  padding: 7px 10px;
+  border: 1px solid var(--border, #d1d5db);
+  border-radius: 4px;
+  background: var(--bg, #ffffff);
+  color: var(--text, #222222);
+}
+
+input[type="text"]:focus,
+input[type="search"]:focus,
+input[type="number"]:focus,
+input[type="email"]:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--primary, #2563eb);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25);
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  background: var(--panel-bg, #f7f8fa);
+}

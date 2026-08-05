@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Domain\SsasStudio.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      docs/project/TECH_STACK.md "Persistence | SQL Server". Design time tooling
+      (Microsoft.EntityFrameworkCore.Design, needed only to author "dotnet ef migrations
+      add" commands) is deliberately NOT referenced: at the time of TASK-0014, that
+      package's 10.0.0 release pulls a transitive System.Security.Cryptography.Xml
+      9.0.0 with several published High severity advisories (confirmed via the dotnet
+      package vulnerability list command against an isolated scratch project during
+      this task; SqlServer plus InMemory alone have zero vulnerable transitive
+      packages). There are therefore no authored EF migrations yet; see Persistence/Sql/
+      0001_CreateSavedAnalyses.sql (hand written, for a DBA/ops to run against a real SQL
+      Server) and docs/tasks/TASK-0014-save-open-rename-duplicate-delete-with-etag.md
+      "Design decisions" for the full rationale and the revisit condition.
+    -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.0" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

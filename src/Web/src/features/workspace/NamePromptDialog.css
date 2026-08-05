@@ -1,0 +1,95 @@
+/* Shared dialog styles for NamePromptDialog and OpenAnalysisDialog (TASK-0014). Reuses
+   the workspace shell's neutral color/spacing tokens, same convention as
+   src/Web/src/features/shelves/MemberPicker.css. */
+
+.name-prompt-dialog__overlay,
+.open-analysis-dialog__overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.name-prompt-dialog {
+  background: var(--bg, #ffffff);
+  border: 1px solid var(--border, #d0d0d5);
+  border-radius: 6px;
+  padding: 16px;
+  width: min(360px, 90vw);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.name-prompt-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.name-prompt-dialog__error {
+  color: var(--error, #b3261e);
+}
+
+.open-analysis-dialog {
+  background: var(--bg, #ffffff);
+  border: 1px solid var(--border, #d0d0d5);
+  border-radius: 6px;
+  padding: 16px;
+  width: min(560px, 90vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.open-analysis-dialog__list {
+  overflow-y: auto;
+  flex: 1;
+  min-height: 100px;
+  border: 1px solid var(--border, #d0d0d5);
+  border-radius: 4px;
+  padding: 4px;
+}
+
+.open-analysis-dialog__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border, #ececef);
+}
+
+.open-analysis-dialog__row:last-child {
+  border-bottom: none;
+}
+
+.open-analysis-dialog__row-name {
+  font-weight: 600;
+}
+
+.open-analysis-dialog__row-meta {
+  font-size: 0.85em;
+  color: var(--muted, #5a5a63);
+}
+
+.open-analysis-dialog__row-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.open-analysis-dialog__error {
+  color: var(--error, #b3261e);
+}
+
+.open-analysis-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

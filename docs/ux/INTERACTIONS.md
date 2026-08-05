@@ -1,0 +1,72 @@
+# Workspace Interactions
+
+> **Purpose:** Define Model Explorer, shelves, filters, crosstab, menus, settings, and command behavior.  
+> **Read when:** Implementing or testing user interactions.  
+> **Related:** [WORKSPACE.md](WORKSPACE.md), [ACCESSIBILITY.md](ACCESSIBILITY.md), [../architecture/ANALYSIS_STATE.md](../architecture/ANALYSIS_STATE.md)  
+> **Do not auto-load:** Backend connection/execution internals.
+
+## Model Explorer
+
+- Hierarchy: connection/model → display folder/table → hierarchy/column/measure.
+  Implementation (TASK-0017): Table > Hierarchy > Level tree is now displayed; each Level
+  resolves to its underlying Column for member browsing and insertion (single-level insert
+  only, no "multi-level insert with details" hierarchy-path yet). A Level inserts as a
+  single field exactly like a Column, into Rows/Columns/Context Filters.
+- Preserve captions, folders, descriptions, types, formats, and hierarchy relationships.
+  Hierarchies and levels are now preserved (TASK-0017). Display folders, descriptions, and
+  synonyms remain unimplemented.
+- Search caption, description, table, folder, and available synonyms.
+- A column (not a measure) can expand to browse its member values, reusing the same
+  bounded/lazy/paged POST /members/search path the Context Filters member picker uses
+  (never an unbounded full enumeration). A Level can also expand to browse its member
+  values via the same path, using the level's underlying column's object ID (TASK-0017).
+  Only one column/level's member list is expanded/fetched at a time, to bound concurrent
+  member-search load from tree browsing alone. Selecting a member adds the column/level
+  to Context Filters (if not already present) with that value included, appending to any
+  values already selected rather than replacing them.
+- Eligible objects support drag, double-click default insertion, context insertion, and information.
+- Default: measure → Measures; column/level/hierarchy → Rows.
+- OLS-hidden objects are absent, including hidden hierarchies/levels and levels under hidden
+  tables (TASK-0017).
+
+## Axis shelves
+
+- Chips show caption, object icon/type, sort state, and remove action.
+- Order is outermost to innermost.
+- Move between Rows/Columns; reorder within shelf.
+- Modifier or accessible “Replace with…” action replaces a selected chip.
+- Same physical column cannot appear twice on one axis in MVP, including a Column and a
+  Level that resolve to the same underlying column (TASK-0017).
+- “Insert with details” (multi-level hierarchy insertion) is a forward-looking `InsertionMode`
+  concept documented in `ANALYSIS_STATE.md` but not implemented; it remains dead code. A Level
+  inserts as a single field exactly like a Column (TASK-0017).
+- Invalid drops show reason and never silently mutate state.
+
+## Context filters
+
+- Chips summarize `Field: value` or `Field: N selected`.
+- Single/multi-select; include/exclude; search/page/lazy load.
+- “All” means no DAX filter.
+- Selection persists while paging/searching and when axes swap.
+- Cascading search is post-MVP unless an explicit inexpensive hierarchy supports it.
+
+## Crosstab
+
+- Sticky hierarchical row and column headers.
+- Expand/collapse and context-menu drill.
+- Typed raw value plus display value; blank/error/unavailable are distinct.
+- Grand totals/subtotals are server results.
+- Selection may target cell, row header, column header, or range for copy/context actions; no spreadsheet editing.
+- Virtualize large results.
+- Sorting, overall Top/Bottom N, visible-item limits, swap axes, totals, blank/zero suppression, and formatting are reversible commands.
+
+## Menus
+
+- **File:** New, Open, Save, Save As, Rename, Duplicate, Delete, Export.
+- **Edit:** Undo, Redo, Delete/Remove, Hide/Exclude where supported, Search selected item, Information.
+- **View:** Crosstab; deferred chart modes shown disabled only when useful; pane toggles; swap.
+- **Settings:** suppression, visible items, data format, totals/subtotals, insertion default, Get Data Later.
+- **Run:** Run (explicit button added TASK-0017, wired to `useAnalysisQuery.runNow()`, disabled when analysis is not queryable), Cancel, CSV/XLSX export; PDF deferred unless service exists.
+- **Help:** Getting Started, shortcuts, model information, About.
+
+Every menu command has a toolbar or contextual equivalent where frequent.

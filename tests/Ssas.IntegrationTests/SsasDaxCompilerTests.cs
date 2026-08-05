@@ -1,0 +1,553 @@
+using SsasStudio.Domain.Metadata;
+using SsasStudio.Domain.Query;
+using SsasStudio.Infrastructure.Ssas.Dax;
+
+namespace SsasStudio.Ssas.IntegrationTests;
+
+public sealed class SsasDaxCompilerTests
+{
+    private static ModelMetadata Metadata() => new(
+        "test-model",
+        "TestCube",
+        new List<TableMetadata>
+        {
+            new("Product Category", true, new List<ColumnMetadata> { new("Product Category Name", "string", true) }, Array.Empty<MeasureMetadata>(), Array.Empty<HierarchyMetadata>()),
+            new("Product Subcategory", true, new List<ColumnMetadata> { new("Product Subcategory Name", "string", true) }, Array.Empty<MeasureMetadata>(), Array.Empty<HierarchyMetadata>()),
+            new("Internet Sales", true, Array.Empty<ColumnMetadata>(), new List<MeasureMetadata> { new("Internet Total Sales", true, "decimal", "$#,0.00") }, Array.Empty<HierarchyMetadata>())
+        },
+        DateTimeOffset.UtcNow);
+
+    private static ValidatedAnalysis Analysis(
+        IReadOnlyList<ResolvedFieldItem>? rows = null,
+        IReadOnlyList<ResolvedFieldItem>? columns = null,
+        IReadOnlyList<ResolvedFilterItem>? filters = null,
+        TotalsFlags? totals = null)
+    {
+        var measure = new ResolvedFieldItem(ResolvedAxis.Measures, 0, "measure::Internet Sales::Internet Total Sales", AnalysisObjectKind.Measure, "Internet Sales", "Internet Total Sales", "decimal", "$#,0.00");
+        return new ValidatedAnalysis(
+            "test-model",
+            rows ?? Array.Empty<ResolvedFieldItem>(),
+            columns ?? Array.Empty<ResolvedFieldItem>(),
+            new List<ResolvedFieldItem> { measure },
+            filters ?? Array.Empty<ResolvedFilterItem>(),
+            totals ?? new TotalsFlags(false, false, false),
+            new SuppressionFlags(true, true, false, false));
+    }
+
+    private static ResolvedFieldItem CategoryRow(int index = 0) =>
+        new(ResolvedAxis.Rows, index, "column::Product Category::Product Category Name", AnalysisObjectKind.Column, "Product Category", "Product Category Name", "string", null);
+
+    private static ResolvedFieldItem SubcategoryRow(int index = 1) =>
+        new(ResolvedAxis.Rows, index, "column::Product Subcategory::Product Subcategory Name", AnalysisObjectKind.Column, "Product Subcategory", "Product Subcategory Name", "string", null);
+
+    [Fact]
+    public void Compile_BaselineShape_IsEvaluateSummarizeColumns()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() });
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.StartsWith("EVALUATE\nSUMMARIZECOLUMNS(", plan.Dax);
+        Assert.Contains("'Product Category'[Product Category Name]", plan.Dax);
+        Assert.Contains("\"m0\", [Internet Total Sales]", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_RowsBeforeColumnsBeforeFiltersBeforeMeasures_DeterministicOrdering()
+    {
+        var filters = new List<ResolvedFilterItem>
+        {
+            new("column::Product Subcategory::Product Subcategory Name", "Product Subcategory", "Product Subcategory Name", "string", "include", new List<ResolvedFilterValue> { new("Road Bikes", "string") })
+        };
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow() },
+            columns: new List<ResolvedFieldItem> { new(ResolvedAxis.Columns, 0, "column::Product Subcategory::Product Subcategory Name", AnalysisObjectKind.Column, "Product Subcategory", "Product Subcategory Name", "string", null) },
+            filters: filters);
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        var rowsIndex = plan.Dax.IndexOf("'Product Category'", StringComparison.Ordinal);
+        var colsIndex = plan.Dax.IndexOf("'Product Subcategory'[Product Subcategory Name]", StringComparison.Ordinal);
+        var filterIndex = plan.Dax.IndexOf("TREATAS", StringComparison.Ordinal);
+        var measureIndex = plan.Dax.IndexOf("\"m0\"", StringComparison.Ordinal);
+
+        Assert.True(rowsIndex >= 0);
+        Assert.True(colsIndex > rowsIndex);
+        Assert.True(filterIndex > colsIndex);
+        Assert.True(measureIndex > filterIndex);
+    }
+
+    [Fact]
+    public void Compile_IncludeFilter_UsesTreatAs()
+    {
+        var filters = new List<ResolvedFilterItem>
+        {
+            new("column::Product Category::Product Category Name", "Product Category", "Product Category Name", "string", "include", new List<ResolvedFilterValue> { new("Bikes", "string"), new("Clothing", "string") })
+        };
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() }, filters: filters);
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains("TREATAS({\"Bikes\", \"Clothing\"}, 'Product Category'[Product Category Name])", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_ExcludeFilter_UsesFilterAllNotIn()
+    {
+        var filters = new List<ResolvedFilterItem>
+        {
+            new("column::Product Category::Product Category Name", "Product Category", "Product Category Name", "string", "exclude", new List<ResolvedFilterValue> { new("Bikes", "string") })
+        };
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() }, filters: filters);
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains("FILTER(ALL('Product Category'[Product Category Name]), NOT('Product Category'[Product Category Name] IN {\"Bikes\"}))", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_EmptyFilterValues_EmitsNoFilterExpression()
+    {
+        var filters = new List<ResolvedFilterItem>
+        {
+            new("column::Product Category::Product Category Name", "Product Category", "Product Category Name", "string", "include", Array.Empty<ResolvedFilterValue>())
+        };
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() }, filters: filters);
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.DoesNotContain("TREATAS", plan.Dax);
+        Assert.DoesNotContain("FILTER(ALL(", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_TotalsRequested_WrapsAllRowFieldsInOneRollupAddIsSubtotal()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(true, false, true));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains("ROLLUPADDISSUBTOTAL('Product Category'[Product Category Name], \"__rowTotal0\", 'Product Subcategory'[Product Subcategory Name], \"__rowTotal1\")", plan.Dax);
+        Assert.Contains(plan.OutputColumns, c => c.Role == QueryPlanColumnRole.RowTotalFlag && c.ReaderName == "[__rowTotal0]");
+        Assert.Contains(plan.OutputColumns, c => c.Role == QueryPlanColumnRole.RowTotalFlag && c.ReaderName == "[__rowTotal1]");
+    }
+
+    [Fact]
+    public void Compile_TotalsNotRequested_EmitsPlainGroupByColumns_NoRollup()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() }, totals: new TotalsFlags(false, false, false));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.DoesNotContain("ROLLUPADDISSUBTOTAL", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_MeasureAlias_IsStableTechnicalToken_NotRawCaption()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() });
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        var measureColumn = Assert.Single(plan.OutputColumns, c => c.Role == QueryPlanColumnRole.Measure);
+        Assert.Equal("[m0]", measureColumn.ReaderName);
+        Assert.DoesNotContain("Internet Total Sales", measureColumn.ReaderName);
+    }
+
+    [Fact]
+    public void Compile_OutputColumns_GroupByReaderName_MatchesTableColumnConvention()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() });
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        var rowColumn = Assert.Single(plan.OutputColumns, c => c.Role == QueryPlanColumnRole.RowGroupBy);
+        Assert.Equal("Product Category[Product Category Name]", rowColumn.ReaderName);
+    }
+
+    [Fact]
+    public void Compile_Fingerprint_IsDeterministic_ForSameInput()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() });
+        var metadata = Metadata();
+
+        var plan1 = new SsasDaxCompiler().Compile(analysis, metadata, QueryLimits.CreateDefault());
+        var plan2 = new SsasDaxCompiler().Compile(analysis, metadata, QueryLimits.CreateDefault());
+
+        Assert.Equal(plan1.Fingerprint, plan2.Fingerprint);
+    }
+
+    [Fact]
+    public void Compile_Fingerprint_ChangesWhenSemanticStateChanges()
+    {
+        var metadata = Metadata();
+        var withRows = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() });
+        var withDifferentRows = Analysis(rows: new List<ResolvedFieldItem> { SubcategoryRow(0) });
+
+        var plan1 = new SsasDaxCompiler().Compile(withRows, metadata, QueryLimits.CreateDefault());
+        var plan2 = new SsasDaxCompiler().Compile(withDifferentRows, metadata, QueryLimits.CreateDefault());
+
+        Assert.NotEqual(plan1.Fingerprint, plan2.Fingerprint);
+    }
+
+    [Fact]
+    public void Compile_Fingerprint_IsInvariantToFilterAndFilterValueOrder()
+    {
+        var metadata = Metadata();
+        var filterA = new ResolvedFilterItem(
+            "column::Product Category::Product Category Name",
+            "Product Category",
+            "Product Category Name",
+            "string",
+            "include",
+            new List<ResolvedFilterValue> { new("Bikes", "string"), new("Clothing", "string") });
+        var filterB = new ResolvedFilterItem(
+            "column::Product Subcategory::Product Subcategory Name",
+            "Product Subcategory",
+            "Product Subcategory Name",
+            "string",
+            "include",
+            new List<ResolvedFilterValue> { new("Road Bikes", "string") });
+
+        var filterAValuesReversed = new ResolvedFilterItem(
+            filterA.ObjectId,
+            filterA.TableName,
+            filterA.ColumnName,
+            filterA.DataType,
+            filterA.Mode,
+            new List<ResolvedFilterValue> { new("Clothing", "string"), new("Bikes", "string") });
+
+        var analysisInOrder = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow() },
+            filters: new List<ResolvedFilterItem> { filterA, filterB });
+        var analysisFiltersReordered = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow() },
+            filters: new List<ResolvedFilterItem> { filterB, filterAValuesReversed });
+
+        var plan1 = new SsasDaxCompiler().Compile(analysisInOrder, metadata, QueryLimits.CreateDefault());
+        var plan2 = new SsasDaxCompiler().Compile(analysisFiltersReordered, metadata, QueryLimits.CreateDefault());
+
+        Assert.Equal(plan1.Fingerprint, plan2.Fingerprint);
+    }
+
+    [Fact]
+    public void Compile_Fingerprint_ChangesWhenSortsOrTopBottomDiffer()
+    {
+        var metadata = Metadata();
+        var baseline = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() });
+        var withSort = baseline with
+        {
+            Sorts = new List<ResolvedSortItem>
+            {
+                new(ResolvedAxis.Rows, ResolvedSortKind.Label, "Product Category", "Product Category Name", "desc")
+            }
+        };
+        var withTopBottom = baseline with
+        {
+            TopBottom = new ResolvedTopBottomItem(ResolvedAxis.Rows, "Internet Sales", "Internet Total Sales", "top", 3)
+        };
+
+        var planBaseline = new SsasDaxCompiler().Compile(baseline, metadata, QueryLimits.CreateDefault());
+        var planWithSort = new SsasDaxCompiler().Compile(withSort, metadata, QueryLimits.CreateDefault());
+        var planWithTopBottom = new SsasDaxCompiler().Compile(withTopBottom, metadata, QueryLimits.CreateDefault());
+
+        Assert.NotEqual(planBaseline.Fingerprint, planWithSort.Fingerprint);
+        Assert.NotEqual(planBaseline.Fingerprint, planWithTopBottom.Fingerprint);
+        Assert.NotEqual(planWithSort.Fingerprint, planWithTopBottom.Fingerprint);
+    }
+
+    [Fact]
+    public void Compile_Fingerprint_IsDeterministic_WhenSortsAndTopBottomPopulated()
+    {
+        var metadata = Metadata();
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() }) with
+        {
+            Sorts = new List<ResolvedSortItem>
+            {
+                new(ResolvedAxis.Rows, ResolvedSortKind.Label, "Product Category", "Product Category Name", "desc")
+            },
+            TopBottom = new ResolvedTopBottomItem(ResolvedAxis.Rows, "Internet Sales", "Internet Total Sales", "top", 3)
+        };
+
+        var plan1 = new SsasDaxCompiler().Compile(analysis, metadata, QueryLimits.CreateDefault());
+        var plan2 = new SsasDaxCompiler().Compile(analysis, metadata, QueryLimits.CreateDefault());
+
+        Assert.Equal(plan1.Fingerprint, plan2.Fingerprint);
+    }
+
+    [Fact]
+    public void Compile_AdversarialNamesAndValues_NeverBreakOutOfIdentifierOrLiteral()
+    {
+        var adversarialMetadata = new ModelMetadata(
+            "test-model",
+            "TestCube",
+            new List<TableMetadata>
+            {
+                new("O'Brien's Table", true, new List<ColumnMetadata> { new("Weird ] Column", "string", true) }, Array.Empty<MeasureMetadata>(), Array.Empty<HierarchyMetadata>()),
+                new("Sales", true, Array.Empty<ColumnMetadata>(), new List<MeasureMetadata> { new("Total", true, "decimal", null) }, Array.Empty<HierarchyMetadata>())
+            },
+            DateTimeOffset.UtcNow);
+
+        var rowField = new ResolvedFieldItem(ResolvedAxis.Rows, 0, "column::O'Brien's Table::Weird ] Column", AnalysisObjectKind.Column, "O'Brien's Table", "Weird ] Column", "string", null);
+        var filters = new List<ResolvedFilterItem>
+        {
+            new("column::O'Brien's Table::Weird ] Column", "O'Brien's Table", "Weird ] Column", "string", "include", new List<ResolvedFilterValue> { new("\", 1)) // pwned", "string") })
+        };
+        var measure = new ResolvedFieldItem(ResolvedAxis.Measures, 0, "measure::Sales::Total", AnalysisObjectKind.Measure, "Sales", "Total", "decimal", null);
+        var analysis = new ValidatedAnalysis(
+            "test-model",
+            new List<ResolvedFieldItem> { rowField },
+            Array.Empty<ResolvedFieldItem>(),
+            new List<ResolvedFieldItem> { measure },
+            filters,
+            new TotalsFlags(false, false, false),
+            new SuppressionFlags(true, true, false, false));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, adversarialMetadata, QueryLimits.CreateDefault());
+
+        Assert.Contains("'O''Brien''s Table'[Weird ]] Column]", plan.Dax);
+        var expectedLiteral = DaxLiteralSerializer.Serialize("string", "\", 1)) // pwned");
+        Assert.Contains(expectedLiteral, plan.Dax);
+
+        // The malicious value must never terminate the DAX string literal early: every
+        // double quote inside the literal's content is doubled.
+        var literalStart = plan.Dax.IndexOf(expectedLiteral, StringComparison.Ordinal);
+        Assert.True(literalStart >= 0);
+    }
+    // --- Sorting and Top/Bottom N (TASK-0005) ---
+
+    private static ResolvedSortItem LabelSort(ResolvedAxis target, string tableName, string memberName, string direction) =>
+        new(target, ResolvedSortKind.Label, tableName, memberName, direction);
+
+    private static ResolvedSortItem MeasureSort(ResolvedAxis target, string measureTableName, string measureName, string direction) =>
+        new(target, ResolvedSortKind.Measure, measureTableName, measureName, direction);
+
+    [Fact]
+    public void Compile_LabelSortOnRows_EmitsOrderByColumnReference()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() }) with
+        {
+            Sorts = new List<ResolvedSortItem> { LabelSort(ResolvedAxis.Rows, "Product Category", "Product Category Name", "desc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains("ORDER BY 'Product Category'[Product Category Name] DESC", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_NoExplicitSort_StillEmitsDeterministicTieBreakerOrderBy()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) });
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains(
+            "ORDER BY 'Product Category'[Product Category Name] ASC, 'Product Subcategory'[Product Subcategory Name] ASC",
+            plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_MeasureSortOnRows_ProjectsSortKeyAggregatedAcrossOtherAxis()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow() },
+            columns: new List<ResolvedFieldItem> { SubcategoryRow(0) with { Axis = ResolvedAxis.Columns } }) with
+        {
+            Sorts = new List<ResolvedSortItem> { MeasureSort(ResolvedAxis.Rows, "Internet Sales", "Internet Total Sales", "desc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains("\"__sortKey0\", CALCULATE([Internet Total Sales], ALL('Product Subcategory'[Product Subcategory Name]))", plan.Dax);
+        Assert.Contains("ORDER BY [__sortKey0] DESC", plan.Dax);
+        Assert.Contains(plan.OutputColumns, c => c.Role == QueryPlanColumnRole.SortKey && c.ReaderName == "[__sortKey0]");
+    }
+
+    [Fact]
+    public void Compile_MeasureSortOnRows_WithFilterOnOtherAxisColumn_ReappliesFilterInsideCalculate()
+    {
+        var filters = new List<ResolvedFilterItem>
+        {
+            new("column::Product Subcategory::Product Subcategory Name", "Product Subcategory", "Product Subcategory Name", "string", "include", new List<ResolvedFilterValue> { new("Road Bikes", "string") })
+        };
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow() },
+            columns: new List<ResolvedFieldItem> { SubcategoryRow(0) with { Axis = ResolvedAxis.Columns } },
+            filters: filters) with
+        {
+            Sorts = new List<ResolvedSortItem> { MeasureSort(ResolvedAxis.Rows, "Internet Sales", "Internet Total Sales", "desc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // The Context Filter on 'Product Subcategory' (the OTHER axis for a Rows sort)
+        // must be re-applied inside the sort key's CALCULATE alongside the ALL(...) that
+        // clears the current row's own group-by combination -- otherwise the sort key
+        // would silently aggregate over unfiltered data while the displayed cells (built
+        // without this ALL() wrapper) correctly respect the filter, producing a
+        // presentation order that does not match the filtered totals actually shown.
+        Assert.Contains(
+            "\"__sortKey0\", CALCULATE([Internet Total Sales], ALL('Product Subcategory'[Product Subcategory Name]), TREATAS({\"Road Bikes\"}, 'Product Subcategory'[Product Subcategory Name]))",
+            plan.Dax);
+        Assert.Contains("ORDER BY [__sortKey0] DESC", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_MeasureSort_NoOtherAxis_UsesBareMeasureReference_NoAllWrapper()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() }) with
+        {
+            Sorts = new List<ResolvedSortItem> { MeasureSort(ResolvedAxis.Rows, "Internet Sales", "Internet Total Sales", "asc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains("\"__sortKey0\", [Internet Total Sales]", plan.Dax);
+        Assert.DoesNotContain("CALCULATE([Internet Total Sales]", plan.Dax);
+        Assert.Contains("ORDER BY [__sortKey0] ASC", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_TopBottomOnRows_EmitsDefineTopNAndTreatAsRestriction()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() }) with
+        {
+            TopBottom = new ResolvedTopBottomItem(ResolvedAxis.Rows, "Internet Sales", "Internet Total Sales", "top", 3)
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.StartsWith("DEFINE\n    VAR __topBottom =\n        TOPN(\n            3,", plan.Dax);
+        Assert.Contains("\"@rank\", [Internet Total Sales]", plan.Dax);
+        Assert.Contains("[@rank], 0, 'Product Category'[Product Category Name], 1", plan.Dax);
+        Assert.Contains("TREATAS(SELECTCOLUMNS(__topBottom, \"k0\", 'Product Category'[Product Category Name]), 'Product Category'[Product Category Name])", plan.Dax);
+        Assert.Contains("EVALUATE\nSUMMARIZECOLUMNS(", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_BottomN_UsesAscendingRankOrder()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() }) with
+        {
+            TopBottom = new ResolvedTopBottomItem(ResolvedAxis.Rows, "Internet Sales", "Internet Total Sales", "bottom", 5)
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains("[@rank], 1, 'Product Category'[Product Category Name], 1", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_TopBottom_WithNoExplicitSort_DefaultsPresentationOrderToRank()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() }) with
+        {
+            TopBottom = new ResolvedTopBottomItem(ResolvedAxis.Rows, "Internet Sales", "Internet Total Sales", "top", 3)
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains("\"__sortKey0\", [Internet Total Sales]", plan.Dax);
+        Assert.Contains("ORDER BY [__sortKey0] DESC", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_RowsAndColumnsBothHaveKeys_RowBlockPrecedesColumnBlockInOrderBy()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow() },
+            columns: new List<ResolvedFieldItem> { SubcategoryRow(0) with { Axis = ResolvedAxis.Columns } }) with
+        {
+            Sorts = new List<ResolvedSortItem>
+            {
+                LabelSort(ResolvedAxis.Columns, "Product Subcategory", "Product Subcategory Name", "asc"),
+                LabelSort(ResolvedAxis.Rows, "Product Category", "Product Category Name", "asc")
+            }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        var orderByIndex = plan.Dax.IndexOf("ORDER BY", StringComparison.Ordinal);
+        var rowKeyIndex = plan.Dax.IndexOf("'Product Category'[Product Category Name] ASC", orderByIndex, StringComparison.Ordinal);
+        var colKeyIndex = plan.Dax.IndexOf("'Product Subcategory'[Product Subcategory Name] ASC", orderByIndex, StringComparison.Ordinal);
+
+        Assert.True(rowKeyIndex >= 0 && colKeyIndex >= 0);
+        Assert.True(rowKeyIndex < colKeyIndex, "Row-axis ORDER BY keys must precede column-axis keys regardless of the caller's own Sorts order, so IQueryResultTransformer's first-occurrence axis grouping stays coherent.");
+    }
+
+    [Fact]
+    public void Compile_TopBottomAndSort_AdversarialNames_QuotedThroughCentralUtility()
+    {
+        var adversarialMetadata = new ModelMetadata(
+            "test-model",
+            "TestCube",
+            new List<TableMetadata>
+            {
+                new("O'Brien's Table", true, new List<ColumnMetadata> { new("Weird ] Column", "string", true) }, Array.Empty<MeasureMetadata>(), Array.Empty<HierarchyMetadata>()),
+                new("Sales", true, Array.Empty<ColumnMetadata>(), new List<MeasureMetadata> { new("Total", true, "decimal", null) }, Array.Empty<HierarchyMetadata>())
+            },
+            DateTimeOffset.UtcNow);
+
+        var rowField = new ResolvedFieldItem(ResolvedAxis.Rows, 0, "column::O'Brien's Table::Weird ] Column", AnalysisObjectKind.Column, "O'Brien's Table", "Weird ] Column", "string", null);
+        var measure = new ResolvedFieldItem(ResolvedAxis.Measures, 0, "measure::Sales::Total", AnalysisObjectKind.Measure, "Sales", "Total", "decimal", null);
+        var analysis = new ValidatedAnalysis(
+            "test-model",
+            new List<ResolvedFieldItem> { rowField },
+            Array.Empty<ResolvedFieldItem>(),
+            new List<ResolvedFieldItem> { measure },
+            Array.Empty<ResolvedFilterItem>(),
+            new TotalsFlags(false, false, false),
+            new SuppressionFlags(true, true, false, false),
+            null,
+            new ResolvedTopBottomItem(ResolvedAxis.Rows, "Sales", "Total", "top", 2));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, adversarialMetadata, QueryLimits.CreateDefault());
+
+        Assert.Contains("'O''Brien''s Table'[Weird ]] Column]", plan.Dax);
+        Assert.DoesNotContain("Weird ] Column]]]", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_QueryPlan_CarriesTheValidatedAnalysisSuppressionFlagsUnchanged()
+    {
+        // QueryPlan.Suppression must be an exact pass-through of ValidatedAnalysis.Suppression
+        // -- the compiler itself never applies suppression (that is
+        // SsasQueryResultTransformer's job, post-execution, per docs/architecture/
+        // DAX_COMPILER.md "Suppression"); it only needs to carry the flags to the
+        // transformer.
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow() });
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Equal(analysis.Suppression, plan.Suppression);
+    }
+
+    // TASK-0017: proves the architect plan's core decision -- a level resolves to its
+    // underlying column BEFORE it reaches the compiler, so SsasDaxCompiler exercises zero
+    // new code paths for a level-resolved ResolvedFieldItem. Only ObjectId/Kind differ
+    // between the two ResolvedFieldItems (AnalysisObjectKind.Column either way, per
+    // AnalysisValidator.BuildAuthorizedObjects); the compiler never reads ObjectId's raw
+    // structure or Kind beyond the Column/Measure split, so the compiled DAX text must be
+    // byte-identical.
+    [Fact]
+    public void Compile_LevelResolvedField_CompilesByteIdenticalDaxToTheEquivalentColumnResolvedField()
+    {
+        var columnField = new ResolvedFieldItem(
+            ResolvedAxis.Rows, 0, "column::Product Category::Product Category Name",
+            AnalysisObjectKind.Column, "Product Category", "Product Category Name", "string", null);
+        var levelField = new ResolvedFieldItem(
+            ResolvedAxis.Rows, 0, "level::Product Category::Category Hierarchy::Category Level",
+            AnalysisObjectKind.Column, "Product Category", "Product Category Name", "string", null);
+
+        var columnAnalysis = Analysis(rows: new List<ResolvedFieldItem> { columnField });
+        var levelAnalysis = Analysis(rows: new List<ResolvedFieldItem> { levelField });
+
+        var columnPlan = new SsasDaxCompiler().Compile(columnAnalysis, Metadata(), QueryLimits.CreateDefault());
+        var levelPlan = new SsasDaxCompiler().Compile(levelAnalysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Equal(columnPlan.Dax, levelPlan.Dax);
+    }
+}

@@ -1,0 +1,385 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using SsasStudio.Domain.Metadata;
+using SsasStudio.Domain.Query;
+
+namespace SsasStudio.Infrastructure.Ssas.Dax;
+
+/// <summary>
+/// Compiles an already-IAnalysisValidator-approved ValidatedAnalysis into a baseline
+/// EVALUATE SUMMARIZECOLUMNS(...) QueryPlan, per docs/architecture/DAX_COMPILER.md
+/// "Baseline shape". This is the only place DAX text is assembled; every table/column/
+/// measure name goes through DaxIdentifierQuoting and every filter literal goes through
+/// DaxLiteralSerializer -- there is no string concatenation of a raw name or value
+/// anywhere else in this class.
+/// </summary>
+/// <summary>
+/// Sorting and Top/Bottom N design (docs/architecture/DAX_COMPILER.md "Sorting and
+/// Top/Bottom"), architect decision summary:
+/// - Label sort: ORDER BY the same 'Table'[Column] reference already used in the
+///   group-by list.
+/// - Measure sort: the measure's value is projected as an extra named SUMMARIZECOLUMNS
+///   expression ("__sortKeyN") computed as CALCULATE(measure, ALL(the OTHER axis's own
+///   columns), ...any Context Filter that also targets one of those OTHER axis columns)
+///   -- the measure aggregated across the OTHER axis while re-applying any of the
+///   query's own Context Filters that target that same axis, keeping the target axis's
+///   own group-by/filters intact. This keeps the sort key's value identical for every
+///   appearance of a given target-axis member regardless of which opposite-axis member a
+///   flat SUMMARIZECOLUMNS row belongs to (which the transformer's first-occurrence-based
+///   axis ordering depends on), while ensuring the sort key still reflects the same
+///   filtered data as the displayed cells.
+/// </summary>
+public sealed class SsasDaxCompiler : IDaxCompiler
+{
+    public QueryPlan Compile(ValidatedAnalysis analysis, ModelMetadata metadata, QueryLimits limits)
+    {
+        var outputColumns = new List<QueryPlanColumn>();
+        var args = new List<string>();
+
+        AppendAxis(analysis.Rows, analysis.Totals.Rows, isRow: true, args, outputColumns);
+        AppendAxis(analysis.Columns, analysis.Totals.Columns, isRow: false, args, outputColumns);
+
+        var filterExpressions = analysis.Filters
+            .Where(f => f.Values.Count > 0)
+            .Select(BuildFilterExpression)
+            .ToList();
+        args.AddRange(filterExpressions);
+
+        string? defineBlock = null;
+        if (analysis.TopBottom is { } topBottom)
+        {
+            defineBlock = BuildTopBottomDefine(topBottom, analysis, filterExpressions, out var treatAsFilterArg);
+            args.Add(treatAsFilterArg);
+        }
+
+        for (var i = 0; i < analysis.Measures.Count; i++)
+        {
+            var measure = analysis.Measures[i];
+            var alias = Naming.MeasureAlias(i);
+            args.Add($"\"{alias}\", {DaxIdentifierQuoting.QuoteMeasure(measure.MemberName)}");
+            outputColumns.Add(new QueryPlanColumn(Naming.AliasReaderName(alias), QueryPlanColumnRole.Measure, measure.ObjectId, measure.MemberName, measure.DataType, measure.FormatString, i));
+        }
+
+        var sortKeyArgs = new List<string>();
+        var rowOrderKeys = BuildAxisOrderKeys(ResolvedAxis.Rows, analysis, sortKeyArgs, outputColumns);
+        var columnOrderKeys = BuildAxisOrderKeys(ResolvedAxis.Columns, analysis, sortKeyArgs, outputColumns);
+        args.AddRange(sortKeyArgs);
+
+        var dax = "EVALUATE\nSUMMARIZECOLUMNS(\n    " + string.Join(",\n    ", args) + "\n)";
+
+        var orderByKeys = rowOrderKeys.Concat(columnOrderKeys).ToList();
+        if (orderByKeys.Count > 0)
+        {
+            dax += "\nORDER BY " + string.Join(", ", orderByKeys.Select(k => $"{k.Expression} {k.Direction}"));
+        }
+
+        if (defineBlock is not null)
+        {
+            dax = defineBlock + "\n" + dax;
+        }
+
+        var estimatedShape = new QueryPlanEstimatedShape(analysis.Rows.Count, analysis.Columns.Count, analysis.Measures.Count);
+        var fingerprint = ComputeFingerprint(analysis, metadata);
+
+        return new QueryPlan(metadata.ModelId, dax, outputColumns, analysis.Totals, analysis.Suppression, Array.Empty<string>(), fingerprint, estimatedShape);
+    }
+
+    private static void AppendAxis(
+        IReadOnlyList<ResolvedFieldItem> fields,
+        bool totalsRequested,
+        bool isRow,
+        List<string> args,
+        List<QueryPlanColumn> outputColumns)
+    {
+        if (fields.Count == 0)
+        {
+            return;
+        }
+
+        for (var i = 0; i < fields.Count; i++)
+        {
+            var field = fields[i];
+            var role = isRow ? QueryPlanColumnRole.RowGroupBy : QueryPlanColumnRole.ColumnGroupBy;
+            outputColumns.Add(new QueryPlanColumn(
+                Naming.GroupByReaderName(field.TableName, field.MemberName),
+                role,
+                field.ObjectId,
+                field.MemberName,
+                field.DataType,
+                null,
+                i));
+        }
+
+        if (!totalsRequested)
+        {
+            args.AddRange(fields.Select(f => DaxIdentifierQuoting.QuoteColumn(f.TableName, f.MemberName)));
+            return;
+        }
+
+        var parts = new List<string>();
+        for (var i = 0; i < fields.Count; i++)
+        {
+            var field = fields[i];
+            var alias = isRow ? Naming.RowTotalFlagAlias(i) : Naming.ColumnTotalFlagAlias(i);
+            parts.Add(DaxIdentifierQuoting.QuoteColumn(field.TableName, field.MemberName));
+            parts.Add($"\"{alias}\"");
+
+            outputColumns.Add(new QueryPlanColumn(
+                Naming.AliasReaderName(alias),
+                isRow ? QueryPlanColumnRole.RowTotalFlag : QueryPlanColumnRole.ColumnTotalFlag,
+                null,
+                null,
+                "boolean",
+                null,
+                i));
+        }
+
+        args.Add($"ROLLUPADDISSUBTOTAL({string.Join(", ", parts)})");
+    }
+
+    private static string BuildFilterExpression(ResolvedFilterItem filter)
+    {
+        var columnRef = DaxIdentifierQuoting.QuoteColumn(filter.TableName, filter.ColumnName);
+        var literals = filter.Values.Select(v => DaxLiteralSerializer.Serialize(v.DataType, v.RawValue));
+        var set = "{" + string.Join(", ", literals) + "}";
+
+        return filter.Mode switch
+        {
+            "include" => $"TREATAS({set}, {columnRef})",
+            "exclude" => $"FILTER(ALL({columnRef}), NOT({columnRef} IN {set}))",
+            _ => throw new InvalidOperationException($"Unsupported filter mode '{filter.Mode}'; the validator must reject this before compilation.")
+        };
+    }
+
+    private readonly record struct OrderKey(string Expression, string Direction);
+
+    /// <summary>
+    /// Builds one axis's ORDER BY key block. Explicit sorts for this axis come first (in
+    /// the caller's own order); if there are none but the single TopBottom targets this
+    /// axis, its own rank becomes the default presentation order; deterministic ASC
+    /// tie-breakers for any not-yet-covered axis field are always appended last.
+    /// </summary>
+    private static List<OrderKey> BuildAxisOrderKeys(
+        ResolvedAxis axis,
+        ValidatedAnalysis analysis,
+        List<string> sortKeyArgs,
+        List<QueryPlanColumn> outputColumns)
+    {
+        var axisFields = axis == ResolvedAxis.Rows ? analysis.Rows : analysis.Columns;
+        var otherFields = axis == ResolvedAxis.Rows ? analysis.Columns : analysis.Rows;
+        var explicitSorts = (analysis.Sorts ?? Array.Empty<ResolvedSortItem>()).Where(s => s.Target == axis).ToList();
+
+        var keys = new List<OrderKey>();
+        var coveredLabelFields = new HashSet<(string TableName, string MemberName)>();
+
+        foreach (var sort in explicitSorts)
+        {
+            var direction = sort.Direction == "desc" ? "DESC" : "ASC";
+            if (sort.Kind == ResolvedSortKind.Label)
+            {
+                coveredLabelFields.Add((sort.TableName, sort.MemberName));
+                keys.Add(new OrderKey(DaxIdentifierQuoting.QuoteColumn(sort.TableName, sort.MemberName), direction));
+            }
+            else
+            {
+                var alias = AddSortKeyColumn(sort.MemberName, otherFields, analysis.Filters, sortKeyArgs, outputColumns);
+                keys.Add(new OrderKey(Naming.AliasReaderName(alias), direction));
+            }
+        }
+
+        if (keys.Count == 0 && analysis.TopBottom is { } topBottom && topBottom.Target == axis)
+        {
+            var direction = topBottom.Direction == "top" ? "DESC" : "ASC";
+            var alias = AddSortKeyColumn(topBottom.MeasureName, otherFields, analysis.Filters, sortKeyArgs, outputColumns);
+            keys.Add(new OrderKey(Naming.AliasReaderName(alias), direction));
+        }
+
+        foreach (var field in axisFields)
+        {
+            if (coveredLabelFields.Contains((field.TableName, field.MemberName)))
+            {
+                continue;
+            }
+
+            keys.Add(new OrderKey(DaxIdentifierQuoting.QuoteColumn(field.TableName, field.MemberName), "ASC"));
+        }
+
+        return keys;
+    }
+
+    /// <summary>
+    /// Emits a named SUMMARIZECOLUMNS expression ("__sortKeyN") for a measure-based sort
+    /// or Top/Bottom-N presentation key: the measure aggregated with the OTHER axis's own
+    /// columns removed from filter context (CALCULATE(measure, ALL(...))), so the value
+    /// is identical for every appearance of a given target-axis member. Registered with
+    /// QueryPlanColumnRole.SortKey so IQueryResultTransformer never reads it as a cell.
+    ///
+    /// If one of the OTHER axis's columns is also targeted by an active Context Filter
+    /// (<paramref name="filters"/>), that column's own filter expression is re-applied as
+    /// an additional CALCULATE modifier alongside the ALL(...) -- the standard "ALL(...)
+    /// except column X" DAX idiom, where a narrower same-column filter argument overrides
+    /// a broader ALL() in the same CALCULATE call. Without this, ALL(...) would also
+    /// silently clear the query's own filter on that column, computing the sort key over
+    /// unfiltered data while the displayed cells (built without this ALL() wrapper)
+    /// correctly respect the filter -- producing a presentation order that does not match
+    /// the filtered totals actually shown. Empirically confirmed against a real local
+    /// SSAS instance (QueryPipelineIntegrationTests
+    /// Pipeline_SortByMeasure_WithOverlappingFilterOnOtherAxis_MatchesFilteredTotals).
+    /// </summary>
+    private static string AddSortKeyColumn(
+        string measureName,
+        IReadOnlyList<ResolvedFieldItem> otherAxisFields,
+        IReadOnlyList<ResolvedFilterItem> filters,
+        List<string> sortKeyArgs,
+        List<QueryPlanColumn> outputColumns)
+    {
+        var index = sortKeyArgs.Count;
+        var alias = Naming.SortKeyAlias(index);
+        var measureRef = DaxIdentifierQuoting.QuoteMeasure(measureName);
+        var otherRefs = otherAxisFields.Select(f => DaxIdentifierQuoting.QuoteColumn(f.TableName, f.MemberName)).ToList();
+
+        string valueExpr;
+        if (otherRefs.Count == 0)
+        {
+            valueExpr = measureRef;
+        }
+        else
+        {
+            var calcArgs = new List<string> { measureRef, $"ALL({string.Join(", ", otherRefs)})" };
+            foreach (var field in otherAxisFields)
+            {
+                var overlappingFilter = filters.FirstOrDefault(f =>
+                    f.Values.Count > 0 && f.TableName == field.TableName && f.ColumnName == field.MemberName);
+                if (overlappingFilter is not null)
+                {
+                    calcArgs.Add(BuildFilterExpression(overlappingFilter));
+                }
+            }
+
+            valueExpr = $"CALCULATE({string.Join(", ", calcArgs)})";
+        }
+
+        sortKeyArgs.Add($"\"{alias}\", {valueExpr}");
+        outputColumns.Add(new QueryPlanColumn(Naming.AliasReaderName(alias), QueryPlanColumnRole.SortKey, null, null, "double", null, null));
+
+        return alias;
+    }
+
+    /// <summary>
+    /// Builds the DEFINE VAR __topBottom = TOPN(...) block that ranks the target axis's
+    /// own group-by combinations (ignoring the other axis entirely -- the MVP "overall,
+    /// not per-parent" scope) and returns the TREATAS(...) filter argument that restricts
+    /// the outer query to exactly that ranked set.
+    /// </summary>
+    private static string BuildTopBottomDefine(
+        ResolvedTopBottomItem topBottom,
+        ValidatedAnalysis analysis,
+        List<string> filterExpressions,
+        out string treatAsFilterArg)
+    {
+        var axisFields = topBottom.Target == ResolvedAxis.Rows ? analysis.Rows : analysis.Columns;
+        var axisColumnRefs = axisFields.Select(f => DaxIdentifierQuoting.QuoteColumn(f.TableName, f.MemberName)).ToList();
+        var measureRef = DaxIdentifierQuoting.QuoteMeasure(topBottom.MeasureName);
+
+        var rankArgs = new List<string>(axisColumnRefs);
+        rankArgs.AddRange(filterExpressions);
+        rankArgs.Add($"\"@rank\", {measureRef}");
+
+        var rankingTable = "SUMMARIZECOLUMNS(\n            " + string.Join(",\n            ", rankArgs) + "\n        )";
+
+        // TOPN's own "order" argument: 0 = descending (highest value first, the
+        // default), 1 = ascending (lowest value first). "top" wants the highest values,
+        // so descending (0); "bottom" wants the lowest values, so ascending (1). Verified
+        // empirically against a real local SSAS instance by the real-SSAS Top/Bottom N
+        // proof tests (known Adventure Works category sales ranking).
+        var rankOrder = topBottom.Direction == "top" ? "0" : "1";
+        var tieBreakerPairs = string.Join(", ", axisColumnRefs.Select(r => $"{r}, 1"));
+        var orderByArgs = axisColumnRefs.Count == 0
+            ? $"[@rank], {rankOrder}"
+            : $"[@rank], {rankOrder}, {tieBreakerPairs}";
+
+        var topN = $"TOPN(\n            {topBottom.Count.ToString(CultureInfo.InvariantCulture)},\n            {rankingTable},\n            {orderByArgs}\n        )";
+
+        var defineBlock = "DEFINE\n    VAR __topBottom =\n        " + topN;
+
+        var selectArgs = axisColumnRefs.Select((r, i) => $"\"k{i}\", {r}");
+        var selectColumns = $"SELECTCOLUMNS(__topBottom, {string.Join(", ", selectArgs)})";
+        treatAsFilterArg = $"TREATAS({selectColumns}, {string.Join(", ", axisColumnRefs)})";
+
+        return defineBlock;
+    }
+
+    /// <summary>
+    /// Hash of the normalized semantic state plus a structural model-version proxy
+    /// (docs/architecture/DAX_COMPILER.md compilation stage 8). Sorts are hashed in
+    /// submission order (order is semantically significant, like Rows/Columns/Measures);
+    /// TopBottom is a single value so its fields are concatenated directly.
+    /// </summary>
+    private static string ComputeFingerprint(ValidatedAnalysis analysis, ModelMetadata metadata)
+    {
+        var sb = new StringBuilder();
+
+        sb.Append("model=").Append(metadata.ModelId).Append(';');
+        sb.Append("rows=").AppendJoin(',', analysis.Rows.Select(r => r.ObjectId)).Append(';');
+        sb.Append("cols=").AppendJoin(',', analysis.Columns.Select(c => c.ObjectId)).Append(';');
+        sb.Append("meas=").AppendJoin(',', analysis.Measures.Select(m => m.ObjectId)).Append(';');
+        sb.Append("filters=").AppendJoin(
+            ',',
+            analysis.Filters
+                .OrderBy(f => f.ObjectId, StringComparer.Ordinal)
+                .Select(f => $"{f.ObjectId}:{f.Mode}:{string.Join('|', f.Values.Select(v => v.RawValue).OrderBy(v => v, StringComparer.Ordinal))}")).Append(';');
+        sb.Append("totals=").Append(analysis.Totals.Rows).Append(',').Append(analysis.Totals.Columns).Append(',').Append(analysis.Totals.Subtotals).Append(';');
+        sb.Append("suppress=")
+            .Append(analysis.Suppression.BlankRows).Append(',')
+            .Append(analysis.Suppression.BlankColumns).Append(',')
+            .Append(analysis.Suppression.ZeroRows).Append(',')
+            .Append(analysis.Suppression.ZeroColumns).Append(';');
+
+        var sorts = analysis.Sorts ?? Array.Empty<ResolvedSortItem>();
+        sb.Append("sorts=").AppendJoin(
+            ',',
+            sorts.Select(s => $"{s.Target}:{s.Kind}:{s.TableName}.{s.MemberName}:{s.Direction}")).Append(';');
+
+        if (analysis.TopBottom is { } topBottom)
+        {
+            sb.Append("topBottom=")
+                .Append(topBottom.Target).Append(':')
+                .Append(topBottom.MeasureTableName).Append('.').Append(topBottom.MeasureName).Append(':')
+                .Append(topBottom.Direction).Append(':')
+                .Append(topBottom.Count).Append(';');
+        }
+        else
+        {
+            sb.Append("topBottom=none;");
+        }
+
+        sb.Append("modelVersion=").Append(ComputeModelStructureHash(metadata));
+
+        var bytes = Encoding.UTF8.GetBytes(sb.ToString());
+        var hash = SHA256.HashData(bytes);
+        return Convert.ToHexString(hash)[..16].ToLowerInvariant();
+    }
+
+    private static string ComputeModelStructureHash(ModelMetadata metadata)
+    {
+        var sb = new StringBuilder();
+        foreach (var table in metadata.Tables.OrderBy(t => t.Name, StringComparer.Ordinal))
+        {
+            sb.Append('T').Append(table.Name).Append(':').Append(table.IsVisible).Append(';');
+            foreach (var column in table.Columns.OrderBy(c => c.Name, StringComparer.Ordinal))
+            {
+                sb.Append('C').Append(column.Name).Append(':').Append(column.DataType).Append(':').Append(column.IsVisible).Append(';');
+            }
+
+            foreach (var measure in table.Measures.OrderBy(m => m.Name, StringComparer.Ordinal))
+            {
+                sb.Append('M').Append(measure.Name).Append(':').Append(measure.DataType).Append(':').Append(measure.IsVisible).Append(';');
+            }
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(sb.ToString());
+        var hash = SHA256.HashData(bytes);
+        return Convert.ToHexString(hash)[..16].ToLowerInvariant();
+    }
+}

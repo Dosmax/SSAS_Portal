@@ -1,0 +1,52 @@
+version: 1
+always_read:
+  - .claude/CLAUDE.md
+  - docs/INDEX.md
+  - docs/STATE.md
+
+budgets:
+  small:
+    target_files: 3
+    maximum_files: 5
+    examples:
+      - copy change
+      - isolated styling fix
+      - one test correction
+    required_context:
+      - current file
+      - nearest test or convention document
+  medium:
+    target_files: 5
+    maximum_files: 10
+    examples:
+      - one feature slice
+      - API endpoint
+      - workspace interaction
+    required_context:
+      - affected domain document
+      - relevant architecture contract
+      - related tests
+  large:
+    target_files: 8
+    maximum_files: 16
+    examples:
+      - cross-layer feature
+      - persistence change
+      - security or identity flow
+      - DAX compiler behavior
+    required_context:
+      - system overview
+      - affected component contracts
+      - acceptance criteria
+      - security and test documents
+
+rules:
+  - Never read all documentation without a written justification in the task plan.
+  - Prefer targeted headings or line ranges over full files.
+  - Use search before opening long documents.
+  - Do not load docs/reference or docs/tasks/archive during normal tasks.
+  - Do not read CHANGELOG for implementation context.
+  - Read DECISION_LOG only when history affects a decision.
+  - Read screenshots only for UI behavior or layout tasks.
+  - Summarize discoveries into the task file instead of repeatedly reopening sources.
+  - Stop loading context when acceptance criteria and affected contracts are clear.

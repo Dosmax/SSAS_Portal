@@ -1,0 +1,43 @@
+version: 1
+status: verified
+notes: >
+  Verified against the bootstrapped solution in TASK-0001 and the metadata explorer
+  and workspace shell in TASK-0002. dotnet commands target SsasStudio.slnx (Api,
+  Domain, Infrastructure.Ssas, Infrastructure.Sql, Api.IntegrationTests,
+  Ssas.IntegrationTests, Sql.IntegrationTests). npm commands run from src/Web.
+  test_integration requires a reachable local SSAS instance hosting the "Adventure
+  Works Internet Sales" catalog (see src/Api/appsettings.Development.json);
+  test_unit, test_persistence, and test_frontend do not (test_persistence uses the
+  EF Core InMemory provider, TASK-0014 -- see src/Infrastructure.Sql's csproj
+  comment for why no live SQL Server is required or assumed here).
+commands:
+  install: "dotnet restore SsasStudio.slnx && cd src/Web && npm ci"
+  lint: "cd src/Web && npm run lint"
+  format_check: "dotnet format SsasStudio.slnx --verify-no-changes --no-restore"
+  type_check: "cd src/Web && npm run type-check"
+  test_unit: "dotnet test tests/Api.IntegrationTests/SsasStudio.Api.IntegrationTests.csproj --no-restore"
+  test_integration: "dotnet test tests/Ssas.IntegrationTests/SsasStudio.Ssas.IntegrationTests.csproj --no-restore"
+  test_persistence: "dotnet test tests/Sql.IntegrationTests/SsasStudio.Sql.IntegrationTests.csproj --no-restore"
+  test_frontend: "cd src/Web && npm run test"
+  test_e2e: ""
+  build: "dotnet build SsasStudio.slnx --no-restore && cd src/Web && npm run build"
+  security_check: "dotnet list SsasStudio.slnx package --vulnerable --include-transitive"
+  dependency_check: "dotnet list SsasStudio.slnx package --vulnerable --include-transitive && cd src/Web && npm audit"
+  docs_check: "python scripts/audit-vibe-kit.py"
+policies:
+  shell: auto
+  stop_on_failure: true
+  timeout_seconds: 1800
+  required_for_commit:
+    - lint
+    - type_check
+    - test_unit
+    - test_persistence
+    - test_frontend
+    - build
+    - docs_check
+  conditional:
+    test_integration: "Required when API, SSAS adapter, persistence, authentication, authorization, or cache behavior changes. Requires a reachable local SSAS instance; environments without one report this as blocked, not passing."
+    test_e2e: "Not yet configured; no end-to-end runner exists in this kit yet."
+    security_check: "Required for high-risk tasks and dependency changes."
+    dependency_check: "Required when package manifests or lock files change."

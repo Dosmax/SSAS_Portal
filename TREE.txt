@@ -1,0 +1,129 @@
+/
+├── .claude/
+│   ├── agents/
+│   │   ├── architect.md
+│   │   ├── code-reviewer.md
+│   │   ├── developer.md
+│   │   ├── documentation-agent.md
+│   │   ├── git-agent.md
+│   │   ├── orchestrator.md
+│   │   ├── security-reviewer.md
+│   │   └── test-engineer.md
+│   ├── commands/
+│   │   ├── commit.md
+│   │   ├── develop.md
+│   │   ├── discover.md
+│   │   ├── document.md
+│   │   ├── full-cycle.md
+│   │   ├── review.md
+│   │   └── validate.md
+│   ├── rules/
+│   │   ├── backend.md
+│   │   ├── documentation.md
+│   │   ├── frontend.md
+│   │   └── tests.md
+│   ├── skills/
+│   │   ├── automated-testing/
+│   │   │   └── SKILL.md
+│   │   ├── code-implementation/
+│   │   │   └── SKILL.md
+│   │   ├── code-review/
+│   │   │   └── SKILL.md
+│   │   ├── code-validation/
+│   │   │   └── SKILL.md
+│   │   ├── documentation-update/
+│   │   │   └── SKILL.md
+│   │   ├── frontend-workspace/
+│   │   │   └── SKILL.md
+│   │   ├── git-workflow/
+│   │   │   └── SKILL.md
+│   │   ├── implementation-planning/
+│   │   │   └── SKILL.md
+│   │   ├── project-discovery/
+│   │   │   └── SKILL.md
+│   │   ├── security-review/
+│   │   │   └── SKILL.md
+│   │   └── ssas-tabular-dax/
+│   │       └── SKILL.md
+│   ├── CLAUDE.md
+│   └── settings.json
+├── .vibe/
+│   ├── commands.yaml
+│   ├── context-budget.yaml
+│   ├── project.yaml
+│   └── risk-policy.yaml
+├── docs/
+│   ├── architecture/
+│   │   ├── ANALYSIS_STATE.md
+│   │   ├── API_CONTRACTS.md
+│   │   ├── BACKEND.md
+│   │   ├── COMPONENTS.md
+│   │   ├── DATA_FLOW.md
+│   │   ├── DAX_COMPILER.md
+│   │   ├── DEPLOYMENT.md
+│   │   ├── FRONTEND.md
+│   │   ├── SECURITY.md
+│   │   └── SYSTEM_OVERVIEW.md
+│   ├── assets/
+│   │   └── reference/
+│   │       ├── 01-empty-workspace.png
+│   │       ├── 02-edit-menu.png
+│   │       ├── 03-help-menu.png
+│   │       ├── 04-run-menu.png
+│   │       ├── 05-settings-insertion.png
+│   │       ├── 06-settings-menu.png
+│   │       ├── 07-view-menu.png
+│   │       ├── 08-edit-menu-wide.png
+│   │       └── README.md
+│   ├── decisions/
+│   │   ├── ADR_TEMPLATE.md
+│   │   └── README.md
+│   ├── operations/
+│   │   ├── OBSERVABILITY.md
+│   │   └── RUNBOOK.md
+│   ├── project/
+│   │   ├── MVP_ACCEPTANCE.md
+│   │   ├── PRODUCT.md
+│   │   ├── REQUIREMENTS.md
+│   │   ├── ROADMAP.md
+│   │   └── TECH_STACK.md
+│   ├── reference/
+│   │   ├── README.md
+│   │   └── SSAS_Web_Analysis_Studio_MVP_Implementation_Spec.docx
+│   ├── tasks/
+│   │   ├── archive/
+│   │   │   └── README.md
+│   │   ├── templates/
+│   │   │   └── TASK_TEMPLATE.md
+│   │   ├── BACKLOG.md
+│   │   ├── COMPLETED.md
+│   │   ├── CURRENT.md
+│   │   ├── README.md
+│   │   └── TASK-0001-security-viability-and-bootstrap.md
+│   ├── testing/
+│   │   ├── SECURITY_TESTS.md
+│   │   └── TEST_MATRIX.md
+│   ├── ux/
+│   │   ├── ACCESSIBILITY.md
+│   │   ├── INTERACTIONS.md
+│   │   ├── SCREEN_REFERENCE.md
+│   │   └── WORKSPACE.md
+│   ├── CHANGELOG.md
+│   ├── CUSTOMIZATION.md
+│   ├── DECISION_LOG.md
+│   ├── DEVELOPMENT.md
+│   ├── GIT_WORKFLOW.md
+│   ├── INDEX.md
+│   ├── README.md
+│   ├── SECURITY.md
+│   ├── STATE.md
+│   └── TESTING.md
+├── scripts/
+│   ├── audit-vibe-kit.py
+│   ├── check-doc-links.py
+│   ├── create-task.py
+│   ├── detect-project-commands.py
+│   └── run-validation.py
+├── .gitignore
+├── AGENTS.md
+└── README.md

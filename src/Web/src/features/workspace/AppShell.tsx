@@ -1,0 +1,638 @@
+// Workspace shell: product bar, command toolbar, Model Explorer, axis shelves, the
+// crosstab result grid, properties placeholder, and a status bar with a shared live
+// region. Contract: docs/architecture/FRONTEND.md component tree and "Query lifecycle",
+// docs/ux/WORKSPACE.md screen regions and empty/loading/error states.
+
+import { useEffect, useMemo, useRef, useState } from "react"
+import { ApiError, createExport, createSavedAnalysis, downloadExport, getConnections, updateSavedAnalysis } from "../../api/client"
+import type { ConnectionProfile, MemberValue, SavedAnalysis } from "../../api/types"
+import type { AxisName, DrillState, ObjectAuthorization, SortableAxis } from "../../state/analysisState"
+import { useAnalysisHistory } from "../../state/historyStore"
+import { useAnalysisQuery, type AnalysisQueryState } from "../../state/useAnalysisQuery"
+import { useLiveAnnouncer } from "../../state/liveAnnouncer"
+import { buildExplorerIndex } from "../../state/metadataIndex"
+import { useModelMetadata } from "../../state/useModelMetadata"
+import { ActionMenu } from "../common/ActionMenu"
+import { AxisShelves, type ReplaceTarget } from "../shelves/AxisShelves"
+import { MemberPicker } from "../shelves/MemberPicker"
+import { ModelExplorer } from "../explorer/ModelExplorer"
+import { CrosstabGrid } from "../crosstab/CrosstabGrid"
+import { AnalysisSettingsPanel } from "./AnalysisSettingsPanel"
+import { NamePromptDialog } from "./NamePromptDialog"
+import { OpenAnalysisDialog } from "./OpenAnalysisDialog"
+import "./NamePromptDialog.css"
+import type { ExplorerLeaf } from "../../state/metadataIndex"
+import "./AppShell.css"
+
+const EMPTY_AUTHORIZATION: ObjectAuthorization = { resolve: () => undefined }
+
+function describeApiError(error: unknown): string {
+  if (error instanceof ApiError) {
+    const code = error.problem?.code ?? "UNKNOWN"
+    const correlationId = error.problem?.correlationId ?? "n/a"
+    return `${code} (correlation id: ${correlationId})`
+  }
+  if (error instanceof Error) return error.message
+  return "Unexpected client error."
+}
+
+// Mirrors AnalysisValidator's NoMeasures/NoRowsOrColumns rules (src/Domain/Query/
+// AnalysisValidator.cs) and useAnalysisQuery's own internal isQueryable check: at least
+// one measure and at least one row-or-column field. Used here only to choose which
+// empty/ready UI to show; the actual run/debounce decision still lives in
+// useAnalysisQuery.
+function isQueryableDefinition(definition: { measures: readonly unknown[]; rows: readonly unknown[]; columns: readonly unknown[] }): boolean {
+  return definition.measures.length > 0 && (definition.rows.length > 0 || definition.columns.length > 0)
+}
+
+// Reuses the EXACT same not-queryable explanatory text CrosstabPanel already shows as its
+// empty-state placeholder (below), rather than inventing a second, possibly-drifting
+// message for the Run Query button's disabled state.
+const NOT_QUERYABLE_HINT = "Add at least one measure and one row or column field."
+
+function queryStatusAnnouncement(status: AnalysisQueryState["status"]): string | null {
+  switch (status) {
+    case "loading":
+      return "Running query…"
+    case "ready":
+      return "Query complete."
+    case "refreshing":
+      return "Refreshing query results…"
+    case "error":
+      return "Query failed."
+    case "stale":
+      return "Query refresh failed; showing the last successful result."
+    default:
+      return null
+  }
+}
+
+function commandAnnouncement(type: string): string | null {
+  switch (type) {
+    case "AddAxisItem":
+      return "Item added."
+    case "RemoveAxisItem":
+      return "Item removed."
+    case "MoveAxisItem":
+      return "Item moved."
+    case "ReorderAxisItem":
+      return "Item reordered."
+    case "ReplaceAxisItem":
+      return "Item replaced."
+    case "ApplyFilter":
+      return "Filter applied."
+    case "ClearFilter":
+      return "Filter cleared."
+    case "ResetWorkspace":
+      return "Workspace reset."
+    case "ChangeSort":
+      return "Sort changed."
+    case "ClearSort":
+      return "Sort cleared."
+    case "SetTopBottom":
+      return "Top/Bottom N applied."
+    case "ClearTopBottom":
+      return "Top/Bottom N cleared."
+    case "ToggleTotals":
+      return "Totals setting changed."
+    case "ToggleSuppression":
+      return "Suppression setting changed."
+    case "SwapAxes":
+      return "Rows and columns swapped."
+    case "DrillDown":
+      return "Group collapsed."
+    case "DrillUp":
+      return "Group expanded."
+    case "Undo":
+      return "Undo."
+    case "Redo":
+      return "Redo."
+    default:
+      return null
+  }
+}
+
+export function AppShell() {
+  const [connections, setConnections] = useState<ConnectionProfile[]>([])
+  const [connectionsError, setConnectionsError] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [replaceTarget, setReplaceTarget] = useState<ReplaceTarget | null>(null)
+  const [editingFilterObjectId, setEditingFilterObjectId] = useState<string | null>(null)
+  const { message, announce } = useLiveAnnouncer()
+  // Lets a single caller-composed announcement (e.g. handleInsertMember's "<member> added
+  // to <column> filter.") pre-empt the generic per-command-type text the lastCommandType
+  // effect below would otherwise announce for that same dispatch, without duplicating that
+  // effect's batching/ordering logic. Set immediately before dispatching, read-and-cleared
+  // by the effect the one time it observes the resulting lastCommandType change.
+  const nextCommandAnnouncementRef = useRef<string | null>(null)
+
+  // Save/open/rename/duplicate/delete with ETag (TASK-0014). `savedAnalysis` is which
+  // server-side record (if any) the current workspace corresponds to; null means "never
+  // saved yet" or "the workspace changed away from what was opened" (ResetWorkspace, or
+  // manually switching connections -- see the connection <select>'s onChange below).
+  const [savedAnalysis, setSavedAnalysis] = useState<{ id: string; name: string; eTag: string } | null>(null)
+  const [pendingOpenAnalysis, setPendingOpenAnalysis] = useState<SavedAnalysis | null>(null)
+  const [saveAsOpen, setSaveAsOpen] = useState(false)
+  const [openDialogOpen, setOpenDialogOpen] = useState(false)
+  const [saveBusy, setSaveBusy] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+
+  // CSV/XLSX exports (TASK-0015, AC-13). Independent of save/open state: exporting never
+  // requires the current workspace to have been saved first.
+  const [exportBusy, setExportBusy] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getConnections()
+      .then((result) => {
+        if (cancelled) return
+        setConnections(result)
+        if (result.length > 0) setSelectedId(result[0].id)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setConnectionsError(describeApiError(error))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const metadata = useModelMetadata(selectedId)
+  const explorerIndex = useMemo(() => (metadata.data ? buildExplorerIndex(metadata.data) : null), [metadata.data])
+  const authorization = explorerIndex?.authorization ?? EMPTY_AUTHORIZATION
+  const history = useAnalysisHistory(selectedId, authorization)
+  const query = useAnalysisQuery(history.definition)
+
+  useEffect(() => {
+    if (metadata.status === "loading") announce("Loading metadata…")
+    else if (metadata.status === "ready") announce("Metadata loaded.")
+    else if (metadata.status === "error") announce(`Could not load metadata. ${describeApiError(metadata.error)}`)
+    else if (metadata.status === "stale") announce(`Metadata refresh failed; showing the last loaded metadata. ${describeApiError(metadata.error)}`)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [metadata.status])
+
+  useEffect(() => {
+    // `lastError` now covers any failed canonical command (drag/drop, quick chip sort
+    // actions, and AnalysisSettingsPanel form submissions such as ChangeSort/SetTopBottom),
+    // not just drag-and-drop -- so this wording must not claim every failure was a drop.
+    // Genuine drag/drop parse failures still announce "Invalid drop: ..." separately, via
+    // handleInvalidDrop below.
+    if (history.lastError) announce(`Action failed: ${history.lastError}`)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [history.lastError])
+
+  useEffect(() => {
+    const text = queryStatusAnnouncement(query.status)
+    if (text) announce(text)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query.status])
+
+  useEffect(() => {
+    if (!history.lastCommandType) return
+    const override = nextCommandAnnouncementRef.current
+    nextCommandAnnouncementRef.current = null
+    const text = override ?? commandAnnouncement(history.lastCommandType)
+    if (text) announce(text)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [history.lastCommandType, history.definition])
+
+  useEffect(() => {
+    if (history.lastCommandType === "ResetWorkspace") {
+      setSavedAnalysis(null)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [history.lastCommandType, history.definition])
+
+  // Completes an in-progress Open once the connection switch it triggered has actually
+  // taken effect. Relies on useAnalysisHistory's own reset-on-modelId-change effect
+  // (declared earlier, inside the useAnalysisHistory call above) always running before
+  // this one within the same commit -- see historyStore.ts's AnalysisHistory.loadDefinition
+  // doc comment. When the opened analysis's model is already the selected one, no reset
+  // fires at all and this effect alone applies the loaded definition.
+  useEffect(() => {
+    if (pendingOpenAnalysis && selectedId === pendingOpenAnalysis.analysis.modelId) {
+      history.loadDefinition(pendingOpenAnalysis.analysis)
+      setSavedAnalysis({ id: pendingOpenAnalysis.id, name: pendingOpenAnalysis.name, eTag: pendingOpenAnalysis.eTag })
+      setPendingOpenAnalysis(null)
+      announce(`Opened "${pendingOpenAnalysis.name}".`)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, pendingOpenAnalysis])
+
+  const handleOpenAnalysis = (saved: SavedAnalysis) => {
+    setOpenDialogOpen(false)
+    setSelectedId(saved.analysis.modelId)
+    setPendingOpenAnalysis(saved)
+  }
+
+  const handleSaveAs = (name: string) => {
+    if (!history.definition.modelId) return
+    setSaveBusy(true)
+    setSaveError(null)
+    createSavedAnalysis(name, history.definition)
+      .then((created) => {
+        setSavedAnalysis({ id: created.id, name: created.name, eTag: created.eTag })
+        setSaveAsOpen(false)
+        setSaveBusy(false)
+        announce(`Saved as "${created.name}".`)
+      })
+      .catch((error: unknown) => {
+        setSaveError(describeApiError(error))
+        setSaveBusy(false)
+      })
+  }
+
+  const handleSave = () => {
+    if (!savedAnalysis) {
+      setSaveAsOpen(true)
+      return
+    }
+    setSaveBusy(true)
+    setSaveError(null)
+    updateSavedAnalysis(savedAnalysis.id, savedAnalysis.name, history.definition, savedAnalysis.eTag)
+      .then((updated) => {
+        setSavedAnalysis({ id: updated.id, name: updated.name, eTag: updated.eTag })
+        setSaveBusy(false)
+        announce(`Saved "${updated.name}".`)
+      })
+      .catch((error: unknown) => {
+        const description = describeApiError(error)
+        setSaveError(description)
+        setSaveBusy(false)
+        announce(`Save failed. ${description}`)
+      })
+  }
+
+  // Runs an authorized export (POST /exports, then GET /exports/{id}/download), then
+  // triggers a real browser download via a Blob + a temporary anchor click -- the
+  // standard pattern for a same-origin authenticated file download that can't just be a
+  // plain <a href> (the endpoint requires the caller's own session/credentials, which
+  // fetch's same-origin request already carries).
+  const handleExport = (format: "csv" | "xlsx") => {
+    if (!history.definition.modelId) return
+    setExportBusy(true)
+    setExportError(null)
+    createExport(history.definition, format, savedAnalysis?.name)
+      .then((job) => downloadExport(job.id))
+      .then(({ blob, fileName }) => {
+        const url = URL.createObjectURL(blob)
+        const anchor = document.createElement("a")
+        anchor.href = url
+        anchor.download = fileName
+        document.body.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+        URL.revokeObjectURL(url)
+        setExportBusy(false)
+        announce(`Exported as ${fileName}.`)
+      })
+      .catch((error: unknown) => {
+        const description = describeApiError(error)
+        setExportError(description)
+        setExportBusy(false)
+        announce(`Export failed. ${description}`)
+      })
+  }
+
+  const handleInsert = (axis: AxisName, objectId: string) => {
+    history.dispatchCommand({ type: "AddAxisItem", axis, objectId })
+  }
+
+  const handleReplace = (objectId: string) => {
+    if (!replaceTarget) return
+    history.dispatchCommand({
+      type: "ReplaceAxisItem",
+      axis: replaceTarget.axis,
+      objectId: replaceTarget.objectId,
+      withObjectId: objectId,
+    })
+    setReplaceTarget(null)
+  }
+
+  const handleArmReplace = (target: ReplaceTarget) => {
+    setReplaceTarget(target)
+    announce(`Replace mode: choose a replacement object in Model Explorer, or press Escape to cancel.`)
+  }
+
+  const handleCancelReplace = () => {
+    setReplaceTarget(null)
+    announce("Replace canceled.")
+  }
+
+  const handleDescribe = (leaf: ExplorerLeaf) => {
+    const typeText = leaf.dataType ? `, type ${leaf.dataType}` : ""
+    announce(`${leaf.caption}, ${leaf.kind}, table ${leaf.tableName}${typeText}.`)
+  }
+
+  const handleInvalidDrop = (reason: string) => announce(`Invalid drop: ${reason}`)
+
+  // Model Explorer's inline member browser shortcut for "drag column to Context Filters,
+  // open the picker, select a value" (docs/ux/INTERACTIONS.md "Model Explorer"). ApplyFilter
+  // requires objectId already be on the filters axis (analysisState.ts's ApplyFilter case),
+  // so this is a two-command sequence; useReducer applies queued dispatches in order against
+  // the latest state (historyStore.ts's "apply" case), so ApplyFilter here sees the AddAxisItem
+  // just dispatched even though both come from the same handler invocation. Read filter state
+  // fresh from history.definition.filters (not a stale closure) so an already-open expanded
+  // member column keeps appending to a filter edited elsewhere since it was last rendered.
+  const handleInsertMember = (objectId: string, member: MemberValue, dataType: string) => {
+    const existing = history.definition.filters.find((filter) => filter.objectId === objectId)
+    if (existing?.values.some((value) => value.key === member.key)) return // Already selected; no-op.
+
+    if (!existing) {
+      history.dispatchCommand({ type: "AddAxisItem", axis: "filters", objectId })
+    }
+    const mode = existing?.mode ?? "include"
+    const values = [...(existing?.values ?? []), { type: dataType, key: member.key, caption: member.caption }]
+    const columnCaption = explorerIndex?.describe(objectId)?.caption ?? objectId
+    // Pre-empt the generic "Filter applied." text the lastCommandType effect would
+    // otherwise announce for this ApplyFilter dispatch, with wording specific to this
+    // shortcut (docs/ux/INTERACTIONS.md "Model Explorer").
+    nextCommandAnnouncementRef.current = `${member.caption} added to ${columnCaption} filter.`
+    history.dispatchCommand({ type: "ApplyFilter", objectId, mode, values })
+  }
+
+  const handleEditFilter = (objectId: string) => {
+    setEditingFilterObjectId(objectId)
+  }
+
+  // Returns focus to the persistent Context Filters chip that opened the editor (its DOM
+  // node survives the ActionMenu item that was actually clicked unmounting when the menu
+  // closes), per docs/ux/ACCESSIBILITY.md "Dialog close returns focus to invoker."
+  const handleCloseFilterEditor = () => {
+    const objectId = editingFilterObjectId
+    setEditingFilterObjectId(null)
+    if (objectId) {
+      document.getElementById(`shelf-chip-filters-${objectId}`)?.focus()
+    }
+  }
+
+  const isEmptyDefinition =
+    history.definition.rows.length === 0 &&
+    history.definition.columns.length === 0 &&
+    history.definition.measures.length === 0 &&
+    history.definition.filters.length === 0
+
+  const selectedConnection = connections.find((c) => c.id === selectedId) ?? null
+
+  return (
+    <div className="app-shell">
+      <header className="app-shell__product-bar">
+        <span className="app-shell__title">SSAS Web Analysis Studio</span>
+        <label htmlFor="connection-select">Connection</label>
+        <select
+          id="connection-select"
+          value={selectedId ?? ""}
+          onChange={(event) => {
+            setSelectedId(event.target.value || null)
+            setSavedAnalysis(null)
+          }}
+        >
+          {connections.length === 0 && <option value="">No authorized connections</option>}
+          {connections.map((connection) => (
+            <option key={connection.id} value={connection.id}>
+              {connection.displayName}
+            </option>
+          ))}
+        </select>
+        {connectionsError && (
+          <span role="alert" className="app-shell__connections-error">
+            {connectionsError}
+          </span>
+        )}
+      </header>
+
+      <div className="app-shell__toolbar" role="toolbar" aria-label="Command toolbar">
+        <button type="button" onClick={history.undo} disabled={!history.canUndo}>
+          Undo
+        </button>
+        <button type="button" onClick={history.redo} disabled={!history.canRedo}>
+          Redo
+        </button>
+        <button
+          type="button"
+          onClick={() => history.dispatchCommand({ type: "ResetWorkspace" })}
+          disabled={isEmptyDefinition}
+        >
+          Reset workspace
+        </button>
+        <button type="button" onClick={metadata.refresh} disabled={!selectedId}>
+          Refresh metadata
+        </button>
+        <button
+          type="button"
+          onClick={query.runNow}
+          disabled={!isQueryableDefinition(history.definition)}
+          title={isQueryableDefinition(history.definition) ? undefined : NOT_QUERYABLE_HINT}
+        >
+          Run Query
+        </button>
+        <button type="button" onClick={handleSave} disabled={!selectedId || isEmptyDefinition || saveBusy}>
+          {saveBusy ? "Saving…" : savedAnalysis ? `Save “${savedAnalysis.name}”` : "Save"}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSaveError(null)
+            setSaveAsOpen(true)
+          }}
+          disabled={!selectedId || isEmptyDefinition || saveBusy}
+        >
+          Save As
+        </button>
+        <button type="button" onClick={() => setOpenDialogOpen(true)}>
+          Open
+        </button>
+        <span className="app-shell__export-menu">
+          {exportBusy ? (
+            <button type="button" disabled>
+              Exporting…
+            </button>
+          ) : (
+            <ActionMenu
+              label="Export"
+              items={[
+                {
+                  key: "csv",
+                  label: "Export as CSV",
+                  onSelect: () => handleExport("csv"),
+                  disabled: !selectedId || !isQueryableDefinition(history.definition),
+                },
+                {
+                  key: "xlsx",
+                  label: "Export as XLSX",
+                  onSelect: () => handleExport("xlsx"),
+                  disabled: !selectedId || !isQueryableDefinition(history.definition),
+                },
+              ]}
+            />
+          )}
+        </span>
+        {saveError && (
+          <span role="alert" className="app-shell__connections-error">
+            {saveError}
+          </span>
+        )}
+        {exportError && (
+          <span role="alert" className="app-shell__connections-error">
+            {exportError}
+          </span>
+        )}
+      </div>
+
+      <div className="app-shell__body">
+        <ModelExplorer
+          index={explorerIndex}
+          status={metadata.status}
+          errorMessage={metadata.error ? describeApiError(metadata.error) : null}
+          onInsert={handleInsert}
+          replaceTarget={replaceTarget}
+          onReplace={handleReplace}
+          onCancelReplace={handleCancelReplace}
+          onDescribe={handleDescribe}
+          onInsertMember={handleInsertMember}
+        />
+
+        <div className="app-shell__workspace">
+          <AxisShelves
+            definition={history.definition}
+            describe={(objectId) => explorerIndex?.describe(objectId)}
+            dispatchCommand={history.dispatchCommand}
+            replaceTarget={replaceTarget}
+            onArmReplace={handleArmReplace}
+            onCancelReplace={handleCancelReplace}
+            onInvalidDrop={handleInvalidDrop}
+            onEditFilter={handleEditFilter}
+          />
+          <CrosstabPanel
+            hasModel={selectedId !== null}
+            isQueryable={isQueryableDefinition(history.definition)}
+            query={query}
+            drill={history.definition.drill}
+            onDrillDown={(axis, key) => history.dispatchCommand({ type: "DrillDown", axis, key })}
+            onDrillUp={(axis, key) => history.dispatchCommand({ type: "DrillUp", axis, key })}
+          />
+        </div>
+
+        <aside className="app-shell__properties" aria-label="Properties">
+          <AnalysisSettingsPanel
+            definition={history.definition}
+            describe={(objectId) => explorerIndex?.describe(objectId)}
+            dispatchCommand={history.dispatchCommand}
+          />
+        </aside>
+      </div>
+
+      {saveAsOpen && (
+        <NamePromptDialog
+          headingId="save-as-heading"
+          title="Save as"
+          label="Name"
+          initialValue={savedAnalysis?.name ?? ""}
+          confirmLabel="Save"
+          busy={saveBusy}
+          errorMessage={saveError}
+          onConfirm={handleSaveAs}
+          onCancel={() => {
+            setSaveAsOpen(false)
+            setSaveError(null)
+          }}
+        />
+      )}
+
+      {openDialogOpen && <OpenAnalysisDialog onOpen={handleOpenAnalysis} onClose={() => setOpenDialogOpen(false)} />}
+
+      {editingFilterObjectId && selectedId && (
+        <MemberPicker
+          key={editingFilterObjectId}
+          modelId={selectedId}
+          objectId={editingFilterObjectId}
+          caption={explorerIndex?.describe(editingFilterObjectId)?.caption ?? editingFilterObjectId}
+          initialMode={history.definition.filters.find((f) => f.objectId === editingFilterObjectId)?.mode ?? "include"}
+          initialValues={history.definition.filters.find((f) => f.objectId === editingFilterObjectId)?.values ?? []}
+          onApply={(mode, values) => {
+            history.dispatchCommand({ type: "ApplyFilter", objectId: editingFilterObjectId, mode, values })
+          }}
+          onClear={() => {
+            history.dispatchCommand({ type: "ClearFilter", objectId: editingFilterObjectId })
+          }}
+          onClose={handleCloseFilterEditor}
+        />
+      )}
+
+      <footer className="app-shell__status-bar">
+        <span>{selectedConnection ? selectedConnection.displayName : "No connection selected"}</span>
+        <span>Metadata: {metadata.status}</span>
+        <span role="status" aria-live="polite" className="app-shell__live-region">
+          {message}
+        </span>
+      </footer>
+    </div>
+  )
+}
+
+// Renders the crosstab region: connection/definition empty states, loading, the result
+// grid, and refreshing/stale/error overlays. Keeps the last successful result visible
+// while a re-run is in flight or fails (docs/architecture/FRONTEND.md "Query lifecycle";
+// .claude/rules/frontend.md "Preserve the last successful result while a refresh runs or
+// fails.").
+function CrosstabPanel(props: {
+  readonly hasModel: boolean
+  readonly isQueryable: boolean
+  readonly query: AnalysisQueryState
+  readonly drill: DrillState
+  readonly onDrillDown: (axis: SortableAxis, key: string) => void
+  readonly onDrillUp: (axis: SortableAxis, key: string) => void
+}) {
+  const { hasModel, isQueryable, query, drill, onDrillDown, onDrillUp } = props
+
+  if (!hasModel) {
+    return (
+      <div className="crosstab-placeholder" role="status">
+        Select a connection to begin.
+      </div>
+    )
+  }
+
+  if (!isQueryable) {
+    return (
+      <div className="crosstab-placeholder" role="status">
+        Add at least one measure and one row or column field.
+      </div>
+    )
+  }
+
+  if (!query.result) {
+    if (query.status === "error") {
+      return (
+        <div className="crosstab-placeholder" role="alert">
+          Could not run the query. {describeApiError(query.error)}
+          {query.correlationId ? ` (correlation id: ${query.correlationId})` : ""}
+        </div>
+      )
+    }
+    return (
+      <div className="crosstab-placeholder" role="status">
+        Running query…
+      </div>
+    )
+  }
+
+  return (
+    <div className="crosstab-panel">
+      {query.status === "refreshing" && (
+        <p role="status" className="crosstab-panel__banner">
+          Refreshing…
+        </p>
+      )}
+      {query.status === "stale" && (
+        <p role="alert" className="crosstab-panel__banner crosstab-panel__banner--error">
+          Showing the last successful result; the latest refresh failed. {describeApiError(query.error)}
+          {query.correlationId ? ` (correlation id: ${query.correlationId})` : ""}
+        </p>
+      )}
+      <CrosstabGrid result={query.result} drill={drill} onDrillDown={onDrillDown} onDrillUp={onDrillUp} />
+    </div>
+  )
+}

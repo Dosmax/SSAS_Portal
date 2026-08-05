@@ -1,0 +1,109 @@
+/* Crosstab grid styles. Contract: docs/architecture/FRONTEND.md "Crosstab" (sticky
+   headers, hierarchical row/column headers, subtotal/grand-total emphasis, typed/
+   display values). Reuses the workspace shell's neutral color/spacing tokens (see
+   src/Web/src/index.css ":root" and src/Web/src/features/workspace/AppShell.css) rather
+   than introducing a new palette. */
+
+.crosstab-grid__viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border, #d0d0d5);
+  border-radius: 4px;
+}
+
+.crosstab-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  min-width: 100%;
+}
+
+.crosstab-grid th,
+.crosstab-grid td {
+  border-right: 1px solid var(--border, #d0d0d5);
+  border-bottom: 1px solid var(--border, #d0d0d5);
+  padding: 4px 8px;
+  white-space: nowrap;
+  background: var(--bg, #ffffff);
+}
+
+/* Header rows (column field labels + measure header row) stick to the top of the
+   scrollable viewport. Each <th> also sets an inline `top` offset (stacked header
+   rows), so this rule only needs to establish stickiness/z-index. */
+.crosstab-grid thead th {
+  position: sticky;
+  z-index: 2;
+  font-weight: 600;
+  text-align: left;
+  background: var(--bg, #ffffff);
+}
+
+/* Row header column(s) stick to the left of the scrollable viewport. Each <th> also
+   sets an inline `left` offset for multi-field row axes. */
+.crosstab-grid__row-header {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  font-weight: 400;
+  text-align: left;
+  background: var(--bg, #ffffff);
+}
+
+/* The corner cell (row-header column headers) must stay above both the sticky header
+   rows and the sticky row-header column, since it is sticky in both directions. */
+.crosstab-grid__corner {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+}
+
+.crosstab-grid__column-header,
+.crosstab-grid__measure-header {
+  text-align: left;
+}
+
+.crosstab-grid__cell {
+  text-align: left;
+}
+
+.crosstab-grid__cell--numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.crosstab-grid__cell--blank {
+  color: var(--muted, #666666);
+}
+
+.crosstab-grid__row-header--subtotal,
+.crosstab-grid__column-header--subtotal {
+  font-weight: 600;
+  background: var(--panel-bg, #f7f8fa);
+}
+
+.crosstab-grid__row-header--grand-total,
+.crosstab-grid__column-header--grand-total {
+  font-weight: 700;
+  background: var(--panel-bg-dark, #eef0f3);
+}
+
+.crosstab-grid__drill-toggle {
+  border: 1px solid var(--border, #d1d5db);
+  border-radius: 3px;
+  background: var(--bg, #ffffff);
+  color: var(--text, #222222);
+  width: 16px;
+  height: 16px;
+  line-height: 1;
+  font-size: 11px;
+  padding: 0;
+  margin-right: 4px;
+  cursor: pointer;
+}
+
+.crosstab-grid__drill-toggle:hover:not(:disabled),
+.crosstab-grid__drill-toggle:focus-visible {
+  background: var(--panel-bg, #f7f8fa);
+  border-color: var(--border, #d1d5db);
+}

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <!--
+      InMemory only: real production persistence uses SqlServer (see
+      src/Infrastructure.Sql/SsasStudio.Infrastructure.Sql.csproj comment on why no
+      Design/migration-authoring package is referenced anywhere). These tests exercise
+      EfSavedAnalysisService's own logic (ownership scoping, ETag concurrency, IDOR
+      resistance) against a real EF Core DbContext/provider without needing a reachable
+      SQL Server instance, mirroring how tests/Api.IntegrationTests fakes only the one
+      SSAS-touching boundary and keeps everything else real.
+    -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Infrastructure.Sql\SsasStudio.Infrastructure.Sql.csproj" />
+    <ProjectReference Include="..\..\src\Domain\SsasStudio.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

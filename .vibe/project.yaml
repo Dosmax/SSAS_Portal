@@ -1,0 +1,61 @@
+version: 1
+project:
+  id: ssas-web-analysis-studio
+  name: SSAS Web Analysis Studio
+  stage: phase-0-bootstrap
+  primary_language: en
+  mission: >
+    Provide a user-friendly browser workspace for governed exploration of
+    Microsoft SSAS Tabular models without requiring users to write DAX.
+  source_of_truth:
+    product: docs/project/PRODUCT.md
+    requirements: docs/project/REQUIREMENTS.md
+    acceptance: docs/project/MVP_ACCEPTANCE.md
+    architecture: docs/architecture/SYSTEM_OVERVIEW.md
+    current_state: docs/STATE.md
+
+mvp:
+  engine: ssas-tabular-dax
+  frontend: react-typescript
+  backend: aspnet-core-adomdnet
+  deployment: windows-iis
+  in_scope:
+    - model catalog and authorization
+    - semantic metadata browser
+    - rows columns context filters and measures shelves
+    - virtualized crosstab
+    - structured DAX compilation and execution
+    - filter drill sort top-bottom totals suppression
+    - undo redo save open
+    - csv and xlsx export
+    - query diagnostics for authorized roles
+  non_goals:
+    - ssas multidimensional mdx execution
+    - arbitrary user-authored dax
+    - writeback or cube processing
+    - dashboard or pixel-perfect report design
+    - exact IBM visual cloning
+    - natural-language query generation
+
+planned_paths:
+  solution: SsasStudio.slnx
+  frontend: src/Web
+  backend: src/Api
+  tests: tests
+  deployment: ""
+
+critical_constraints:
+  - SSAS is authoritative for RLS and OLS.
+  - Metadata and data requests use the same effective identity.
+  - User input never becomes a raw DAX identifier or expression.
+  - Totals and subtotals are server-evaluated.
+  - Query, member, metadata, and export limits are enforced server-side.
+  - Saved analyses store semantic state, not generated DAX or result data.
+  - The UI is an original clean-room design.
+
+owners:
+  product: ""
+  frontend: ""
+  backend: ""
+  ssas_security: ""
+  operations: ""

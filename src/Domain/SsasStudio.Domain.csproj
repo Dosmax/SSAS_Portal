@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    TASK-0015 (CSV/XLSX exports): no PackageReference for an XLSX library (e.g.
+    ClosedXML) is added here. ClosedXML 0.105.1 was evaluated in an isolated scratch
+    console project via `dotnet list package vulnerable, include transitive` and showed
+    ZERO vulnerable transitive packages, unlike TASK-0014's
+    Microsoft.EntityFrameworkCore.Design rejection; this is not a vulnerability finding.
+    It was still rejected on dependency-surface grounds: ClosedXML's own dependency
+    graph (DocumentFormat.OpenXml, SixLabors.Fonts, RBush, ExcelNumberFormat,
+    ClosedXML.Parser, System.IO.Packaging) supports cell styling, formulas, and layout
+    this feature does not need, since it only writes already-formatted display text into
+    plain cells. See src/Domain/Export/XlsxExportGenerator.cs's doc comment for the full
+    rationale; it hand-writes minimal OOXML via System.IO.Compression.ZipArchive instead.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

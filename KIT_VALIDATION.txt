@@ -1,0 +1,23 @@
+SSAS Web Analysis Studio Vibe Coding Kit — Validation Report
+Generated: 2026-08-02
+
+Checks completed:
+- Required folder/file structure: PASSED
+- Markdown relative links: PASSED (77 Markdown files at validation time)
+- Claude settings JSON syntax: PASSED
+- Agent YAML frontmatter: PASSED (8 unique agents)
+- Skill YAML frontmatter: PASSED (11 skills)
+- Required context headers in Markdown: PASSED
+- CLAUDE.md size gate: PASSED
+- STATE.md size warning gate: PASSED
+- Canonical command keys: PASSED
+- Python utility syntax: PASSED
+- Documentation audit command: PASSED
+- Long repeated-paragraph scan: no warnings
+
+Intentional pending configuration:
+- Application install/lint/type-check/test/build/security commands remain empty because no real source manifests or CI files were supplied. The detector script reports candidates without executing or accepting them.
+- Identity delegation, controlled SSAS test model, persistence target, CI/CD platform, and source directory paths must be decided during TASK-0001.
+
+Review limitation:
+- Automated checks can detect repeated text and structural inconsistencies but cannot prove that every future human interpretation is contradiction-free. The kit centralizes global rules and links to them to minimize that risk.

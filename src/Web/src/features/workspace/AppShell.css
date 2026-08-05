@@ -1,0 +1,360 @@
+/* Workspace shell layout. Desktop-first, ~1280x720 minimum authoring target
+   (docs/ux/WORKSPACE.md). Colors reuse the shared corporate design tokens declared in
+   src/Web/src/index.css ":root" (navy/title-dark/accent/border/panel-bg/muted/link/red),
+   same convention as crosstab.css/MemberPicker.css -- no page-local palette. */
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+  width: 100%;
+  box-sizing: border-box;
+  font: 15px/1.4 system-ui, "Segoe UI", Roboto, sans-serif;
+}
+
+.app-shell__product-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--bg, #ffffff);
+  border-bottom: 1px solid var(--border, #d1d5db);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  position: relative;
+  z-index: 1;
+}
+
+.app-shell__title {
+  font-weight: 700;
+  font-size: 17px;
+  color: var(--title-dark, #374151);
+}
+
+.app-shell__toolbar {
+  display: flex;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--panel-bg, #f7f8fa);
+  border-bottom: 1px solid var(--border, #d1d5db);
+}
+
+.app-shell__body {
+  display: grid;
+  grid-template-columns: 280px 1fr 240px;
+  gap: 0;
+  flex: 1;
+  min-height: 0;
+}
+
+.model-explorer {
+  border-right: 1px solid var(--border, #d1d5db);
+  background: var(--panel-bg, #f7f8fa);
+  padding: 12px;
+  overflow: auto;
+}
+
+.model-explorer h2 {
+  font-size: 15px;
+  margin: 0 0 10px;
+}
+
+.model-explorer__tree-viewport {
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--bg, #ffffff);
+  border: 1px solid var(--border, #d1d5db);
+  border-radius: 6px;
+  padding: 4px;
+}
+
+.model-explorer__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+.model-explorer__row--leaf {
+  padding-inline-start: 20px;
+}
+
+/* TASK-0017: a hierarchy group header sits at the same depth as a column/measure leaf; a
+   level leaf sits one level deeper (mirrors the member-row indent below), and its own
+   member rows (a shared .model-explorer__row--member) already indent further still. */
+.model-explorer__row--hierarchy {
+  padding-inline-start: 20px;
+}
+
+.model-explorer__row--level {
+  padding-inline-start: 36px;
+}
+
+.model-explorer__row:focus-visible,
+.shelf-chip:focus-visible,
+.action-menu__trigger:focus-visible {
+  outline: 2px solid var(--primary, #2563eb);
+  outline-offset: 2px;
+}
+
+.model-explorer__leaf-caption {
+  flex: 1;
+}
+
+.model-explorer__leaf-type {
+  font-size: 12px;
+  color: var(--muted, #666666);
+}
+
+.model-explorer__member-toggle {
+  background: none;
+  border: none;
+  border-radius: 0;
+  padding: 0 4px;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.model-explorer__member-toggle:hover:not(:disabled),
+.model-explorer__member-toggle:focus-visible {
+  background: var(--panel-bg-dark, #eef0f3);
+}
+
+.model-explorer__row--member,
+.model-explorer__row--member-search,
+.model-explorer__row--status,
+.model-explorer__row--load-more {
+  padding-inline-start: 36px;
+}
+
+.model-explorer__row--member-search input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.model-explorer__row--status {
+  color: var(--muted, #666666);
+  font-size: 12px;
+  cursor: default;
+}
+
+.app-shell__workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  overflow: auto;
+}
+
+.axis-shelves {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.shelf {
+  border: 1px solid var(--border, #d1d5db);
+  border-radius: 8px;
+  padding: 12px;
+  min-height: 72px;
+  background: var(--bg, #ffffff);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.shelf h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.shelf__empty {
+  color: var(--muted, #666666);
+  font-size: 13px;
+}
+
+.shelf__items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.shelf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border, #d1d5db);
+  border-radius: 16px;
+  padding: 3px 8px 3px 12px;
+  background: var(--panel-bg, #f7f8fa);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  font-size: 13px;
+}
+
+.shelf-chip--replace-armed {
+  outline: 2px dashed #b45309;
+}
+
+.shelf-chip__type {
+  font-size: 11px;
+  color: var(--muted, #666666);
+}
+
+.shelf-chip__sort-indicator {
+  font-size: 10px;
+  color: var(--link, #2563eb);
+}
+
+.shelf-chip__remove {
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted, #666666);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px;
+}
+
+.shelf-chip__remove:hover:not(:disabled) {
+  background: var(--panel-bg-dark, #eef0f3);
+  color: var(--red, #dc2626);
+}
+
+.crosstab-placeholder {
+  border: 1px dashed var(--border, #d1d5db);
+  border-radius: 4px;
+  padding: 24px;
+  text-align: center;
+  color: var(--muted, #666666);
+  flex: 1;
+}
+
+.crosstab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+
+.crosstab-panel__banner {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 13px;
+  background: var(--panel-bg, #f7f8fa);
+  color: var(--text, #222222);
+}
+
+.crosstab-panel__banner--error {
+  background: var(--red-bg, #fef2f2);
+  color: var(--red, #dc2626);
+}
+
+.app-shell__properties {
+  border-left: 1px solid var(--border, #d1d5db);
+  background: var(--panel-bg, #f7f8fa);
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.analysis-settings section {
+  margin-bottom: 16px;
+}
+
+.analysis-settings h3 {
+  font-size: 13px;
+  margin: 0 0 6px;
+}
+
+.analysis-settings label {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.analysis-settings form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.analysis-settings__active-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 13px;
+}
+
+.analysis-settings__active-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.app-shell__status-bar {
+  display: flex;
+  gap: 16px;
+  padding: 8px 16px;
+  background: var(--panel-bg, #f7f8fa);
+  border-top: 1px solid var(--border, #d1d5db);
+  color: var(--muted, #666666);
+  font-size: 12px;
+}
+
+.action-menu {
+  position: relative;
+}
+
+.action-menu__trigger {
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.action-menu__trigger:hover:not(:disabled) {
+  background: var(--panel-bg, #f7f8fa);
+}
+
+.action-menu__list {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 10;
+  background: var(--bg, #ffffff);
+  border: 1px solid var(--border, #d1d5db);
+  border-radius: 4px;
+  padding: 4px;
+  margin: 0;
+  list-style: none;
+  min-width: 180px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12);
+}
+
+.action-menu__list button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text, #222222);
+  cursor: pointer;
+}
+
+.action-menu__list button:hover:not(:disabled),
+.action-menu__list button:focus-visible {
+  background: var(--panel-bg, #f7f8fa);
+}
+
+@media (max-width: 1024px) {
+  .app-shell__body {
+    grid-template-columns: 1fr;
+  }
+}

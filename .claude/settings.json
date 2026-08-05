@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "defaultMode": "default",
+    "allow": [
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git branch --show-current*)",
+      "Bash(git ls-files*)",
+      "Bash(python scripts/audit-vibe-kit.py*)",
+      "Bash(python scripts/check-doc-links.py*)",
+      "Bash(python scripts/detect-project-commands.py*)"
+    ],
+    "ask": [
+      "Bash(git commit*)",
+      "Bash(git add*)",
+      "Bash(npm install*)",
+      "Bash(npm update*)",
+      "Bash(dotnet add package*)",
+      "Bash(dotnet ef database update*)"
+    ],
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/*.pfx)",
+      "Read(**/*.p12)",
+      "Read(**/appsettings.Production.json)",
+      "Bash(git push*)",
+      "Bash(git reset --hard*)",
+      "Bash(git clean*)",
+      "Bash(git checkout --*)",
+      "Bash(git restore --source*)",
+      "Bash(git commit --amend*)",
+      "Bash(git rebase*)",
+      "Bash(git branch -D*)",
+      "Bash(rm -rf*)",
+      "Bash(dotnet ef database drop*)",
+      "Bash(dropdb*)"
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Api/">
+    <Project Path="src/Api/SsasStudio.Api.csproj" />
+  </Folder>
+  <Folder Name="/src/Domain/">
+    <Project Path="src/Domain/SsasStudio.Domain.csproj" />
+  </Folder>
+  <Folder Name="/src/Infrastructure.Ssas/">
+    <Project Path="src/Infrastructure.Ssas/SsasStudio.Infrastructure.Ssas.csproj" />
+  </Folder>
+  <Folder Name="/src/Infrastructure.Sql/">
+    <Project Path="src/Infrastructure.Sql/SsasStudio.Infrastructure.Sql.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/Api.IntegrationTests/">
+    <Project Path="tests/Api.IntegrationTests/SsasStudio.Api.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Ssas.IntegrationTests/">
+    <Project Path="tests/Ssas.IntegrationTests/SsasStudio.Ssas.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Sql.IntegrationTests/">
+    <Project Path="tests/Sql.IntegrationTests/SsasStudio.Sql.IntegrationTests.csproj" />
+  </Folder>
+</Solution>

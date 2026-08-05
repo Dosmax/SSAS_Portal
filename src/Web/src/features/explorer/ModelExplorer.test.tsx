@@ -1,0 +1,820 @@
+import { render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { axe } from "jest-axe"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { ModelExplorer } from "./ModelExplorer"
+import { buildExplorerIndex } from "../../state/metadataIndex"
+import type { MemberSearchResponse, ModelMetadata } from "../../api/types"
+
+vi.mock("../../api/client", () => ({
+  searchMembers: vi.fn(),
+  ApiError: class ApiError extends Error {},
+}))
+
+// Spies on the real useWindowedList implementation (rather than replacing it) so Fix 1 can
+// be asserted directly: the flattened FlatRow[] array ModelExplorer hands to the shared
+// virtualizer must never contain a "member-search" entry, because a real <input> commonly
+// renders taller than the virtualizer's fixed ROW_HEIGHT assumption (see ModelExplorer.tsx
+// module doc comment).
+vi.mock("./useWindowedList", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./useWindowedList")>()
+  return { ...actual, useWindowedList: vi.fn(actual.useWindowedList) }
+})
+
+import { searchMembers } from "../../api/client"
+import { useWindowedList } from "./useWindowedList"
+
+const mockedSearchMembers = vi.mocked(searchMembers)
+const mockedUseWindowedList = vi.mocked(useWindowedList)
+
+function response(overrides?: Partial<MemberSearchResponse>): MemberSearchResponse {
+  return {
+    dataType: "string",
+    members: [
+      { key: "Seattle", caption: "Seattle" },
+      { key: "Toronto", caption: "Toronto" },
+    ],
+    hasMore: false,
+    ...overrides,
+  }
+}
+
+function metadataWithOneTable(): ModelMetadata {
+  return {
+    modelId: "model-1",
+    cubeName: "Model",
+    retrievedAtUtc: "2026-08-02T00:00:00Z",
+    tables: [
+      {
+        name: "Date",
+        isVisible: true,
+        columns: [{ name: "CalendarYear", dataType: "Int64", isVisible: true }],
+        measures: [],
+      },
+      {
+        name: "Geography",
+        isVisible: true,
+        columns: [{ name: "City", dataType: "String", isVisible: true }],
+        measures: [],
+      },
+      {
+        name: "Sales",
+        isVisible: true,
+        columns: [],
+        measures: [{ name: "Amount", isVisible: true }],
+      },
+    ],
+  }
+}
+
+// TASK-0017: Hierarchy/Level.
+function metadataWithHierarchy(): ModelMetadata {
+  return {
+    modelId: "model-1",
+    cubeName: "Model",
+    retrievedAtUtc: "2026-08-02T00:00:00Z",
+    tables: [
+      {
+        name: "Date",
+        isVisible: true,
+        columns: [{ name: "CalendarYear", dataType: "Int64", isVisible: true }],
+        measures: [],
+        hierarchies: [
+          {
+            name: "Calendar",
+            isVisible: true,
+            levels: [{ name: "Year", isVisible: true, ordinal: 0, columnName: "CalendarYear", dataType: "Int64" }],
+          },
+        ],
+      },
+    ],
+  }
+}
+
+// Gap 2 (code-reviewer, test-coverage): a table with BOTH a plain column leaf (Geography ->
+// City) and a hierarchy level leaf (Date -> Calendar -> Year, same underlying column as
+// metadataWithHierarchy's) so a single test can expand a COLUMN's members first, then a
+// LEVEL's members, and prove pushMemberRows/isMemberDataCurrent is genuinely one shared code
+// path for both row kinds -- not a parallel fork that could silently diverge later.
+function metadataWithColumnAndHierarchy(): ModelMetadata {
+  return {
+    modelId: "model-1",
+    cubeName: "Model",
+    retrievedAtUtc: "2026-08-02T00:00:00Z",
+    tables: [
+      {
+        name: "Geography",
+        isVisible: true,
+        columns: [{ name: "City", dataType: "String", isVisible: true }],
+        measures: [],
+      },
+      {
+        name: "Date",
+        isVisible: true,
+        columns: [{ name: "CalendarYear", dataType: "Int64", isVisible: true }],
+        measures: [],
+        hierarchies: [
+          {
+            name: "Calendar",
+            isVisible: true,
+            levels: [{ name: "Year", isVisible: true, ordinal: 0, columnName: "CalendarYear", dataType: "Int64" }],
+          },
+        ],
+      },
+    ],
+  }
+}
+
+function noop() {}
+
+beforeEach(() => {
+  mockedSearchMembers.mockReset()
+  mockedSearchMembers.mockResolvedValue(response())
+  mockedUseWindowedList.mockClear()
+})
+
+describe("ModelExplorer", () => {
+  it("shows a loading state", () => {
+    render(
+      <ModelExplorer
+        index={null}
+        status="loading"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+    expect(screen.getByText(/Loading metadata/)).toBeInTheDocument()
+  })
+
+  it("shows an error state", () => {
+    render(
+      <ModelExplorer
+        index={null}
+        status="error"
+        errorMessage="MODEL_ACCESS_DENIED"
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+    expect(screen.getByRole("alert")).toHaveTextContent("MODEL_ACCESS_DENIED")
+  })
+
+  it("shows an empty state for a model with no visible objects", () => {
+    const index = buildExplorerIndex({ modelId: "model-1", cubeName: "Model", retrievedAtUtc: "now", tables: [] })
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+    expect(screen.getByText(/No visible objects/)).toBeInTheDocument()
+  })
+})
+
+describe("ModelExplorer browsing and insertion", () => {
+  it("expands a table and inserts a column via Enter (keyboard default insertion)", async () => {
+    const user = userEvent.setup()
+    const onInsert = vi.fn()
+    const index = buildExplorerIndex(metadataWithOneTable())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={onInsert}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    const dateNode = screen.getByRole("treeitem", { name: /Date/ })
+    dateNode.focus()
+    await user.keyboard("{Enter}")
+
+    const leaf = screen.getByRole("treeitem", { name: /CalendarYear, column, Date/ })
+    leaf.focus()
+    await user.keyboard("{Enter}")
+
+    expect(onInsert).toHaveBeenCalledWith("rows", "column::Date::CalendarYear")
+  })
+
+  it("filters the tree by search text", async () => {
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithOneTable())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    await user.type(screen.getByLabelText("Search"), "amount")
+    expect(screen.getByRole("treeitem", { name: /Amount, measure, Sales/ })).toBeInTheDocument()
+    expect(screen.queryByRole("treeitem", { name: "Date" })).not.toBeInTheDocument()
+  })
+
+  it("routes an explorer insertion to onReplace while replace mode is active", async () => {
+    const user = userEvent.setup()
+    const onInsert = vi.fn()
+    const onReplace = vi.fn()
+    const index = buildExplorerIndex(metadataWithOneTable())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={onInsert}
+        replaceTarget={{ axis: "rows", objectId: "column::Date::CalendarYear" }}
+        onReplace={onReplace}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+    expect(screen.getByText(/Replace mode/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole("treeitem", { name: /Date/ }))
+    const leaf = screen.getByRole("treeitem", { name: /CalendarYear, column, Date/ })
+    await user.dblClick(leaf)
+
+    expect(onReplace).toHaveBeenCalledWith("column::Date::CalendarYear")
+    expect(onInsert).not.toHaveBeenCalled()
+  })
+
+  it("has no automated accessibility violations", async () => {
+    const index = buildExplorerIndex(metadataWithOneTable())
+    const { container } = render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+    const results = await axe(container, { rules: { region: { enabled: false } } })
+    expect(results).toHaveNoViolations()
+  })
+})
+
+describe("ModelExplorer column member browsing", () => {
+  async function renderExpanded(onInsertMember = noop) {
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithOneTable())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={onInsertMember}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /Geography/ }))
+    const cityLeaf = screen.getByRole("treeitem", { name: /City, column, Geography/ })
+    await user.click(screen.getByRole("button", { name: /Expand City values/ }))
+    return { user, cityLeaf }
+  }
+
+  it("expanding a column fetches and shows its member values via the shared members/search endpoint", async () => {
+    await renderExpanded()
+
+    expect(mockedSearchMembers).toHaveBeenCalledWith("model-1", "column::Geography::City", undefined, 50)
+    expect(await screen.findByRole("treeitem", { name: /^Seattle/ })).toBeInTheDocument()
+    expect(screen.getByRole("treeitem", { name: /^Toronto/ })).toBeInTheDocument()
+  })
+
+  it("expanding a column marks the column leaf aria-expanded and gives members aria-level 3", async () => {
+    const { cityLeaf } = await renderExpanded()
+
+    await screen.findByRole("treeitem", { name: /^Seattle/ })
+    expect(cityLeaf).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByRole("treeitem", { name: /^Seattle/ })).toHaveAttribute("aria-level", "3")
+  })
+
+  it("only shows one column's member list at a time; expanding a second collapses the first", async () => {
+    const { user } = await renderExpanded()
+    await screen.findByRole("treeitem", { name: /^Seattle/ })
+
+    // Expand the Date table too, so a second expandable column leaf (CalendarYear) is
+    // visible alongside the already-expanded Geography::City.
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+
+    mockedSearchMembers.mockResolvedValueOnce(
+      response({ members: [{ key: "2020", caption: "2020" }, { key: "2021", caption: "2021" }] }),
+    )
+    await user.click(screen.getByRole("button", { name: /Expand CalendarYear values/ }))
+
+    await screen.findByRole("treeitem", { name: /^2020/ })
+    expect(screen.queryByRole("treeitem", { name: /^Seattle/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("treeitem", { name: /^Toronto/ })).not.toBeInTheDocument()
+  })
+
+  it("selecting a member not yet filtered calls onInsertMember", async () => {
+    const onInsertMember = vi.fn()
+    const { user } = await renderExpanded(onInsertMember)
+
+    const seattle = await screen.findByRole("treeitem", { name: /^Seattle/ })
+    await user.dblClick(seattle)
+
+    expect(onInsertMember).toHaveBeenCalledWith(
+      "column::Geography::City",
+      { key: "Seattle", caption: "Seattle" },
+      "string",
+    )
+  })
+
+  it("selecting a member via Enter also calls onInsertMember", async () => {
+    const onInsertMember = vi.fn()
+    const { user } = await renderExpanded(onInsertMember)
+
+    const seattle = await screen.findByRole("treeitem", { name: /^Seattle/ })
+    seattle.focus()
+    await user.keyboard("{Enter}")
+
+    expect(onInsertMember).toHaveBeenCalledWith(
+      "column::Geography::City",
+      { key: "Seattle", caption: "Seattle" },
+      "string",
+    )
+  })
+
+  it("keyboard ArrowRight/ArrowLeft expands and collapses a column leaf's member list, same as table nodes", async () => {
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithOneTable())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /Geography/ }))
+    const cityLeaf = screen.getByRole("treeitem", { name: /City, column, Geography/ })
+    cityLeaf.focus()
+    await user.keyboard("{ArrowRight}")
+
+    expect(await screen.findByRole("treeitem", { name: /^Seattle/ })).toBeInTheDocument()
+    expect(cityLeaf).toHaveAttribute("aria-expanded", "true")
+
+    cityLeaf.focus()
+    await user.keyboard("{ArrowLeft}")
+
+    expect(screen.queryByRole("treeitem", { name: /^Seattle/ })).not.toBeInTheDocument()
+    expect(cityLeaf).toHaveAttribute("aria-expanded", "false")
+  })
+
+  it("does not offer member expansion for a measure leaf", async () => {
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithOneTable())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /Sales/ }))
+    expect(screen.queryByRole("button", { name: /Expand Amount values/ })).not.toBeInTheDocument()
+  })
+
+  it("the inline search input filters the expanded column's member results", async () => {
+    const { user } = await renderExpanded()
+    await screen.findByRole("treeitem", { name: /^Seattle/ })
+
+    mockedSearchMembers.mockResolvedValueOnce(response({ members: [{ key: "Toronto", caption: "Toronto" }] }))
+    await user.type(screen.getByLabelText("Search City values"), "tor")
+
+    await waitFor(() => {
+      expect(mockedSearchMembers).toHaveBeenLastCalledWith("model-1", "column::Geography::City", "tor", 50)
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole("treeitem", { name: /^Seattle/ })).not.toBeInTheDocument()
+    })
+    expect(screen.getByRole("treeitem", { name: /^Toronto/ })).toBeInTheDocument()
+  })
+
+  it("shows a load more row when more results are available", async () => {
+    mockedSearchMembers.mockResolvedValueOnce(
+      response({ members: [{ key: "Seattle", caption: "Seattle" }], hasMore: true }),
+    )
+    await renderExpanded()
+
+    expect(await screen.findByRole("button", { name: "Load more" })).toBeInTheDocument()
+  })
+
+  it("has no automated accessibility violations with a column's members expanded", async () => {
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithOneTable())
+    const { container } = render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /Geography/ }))
+    await user.click(screen.getByRole("button", { name: /Expand City values/ }))
+    await screen.findByRole("treeitem", { name: /^Seattle/ })
+
+    const results = await axe(container, { rules: { region: { enabled: false } } })
+    expect(results).toHaveNoViolations()
+  })
+
+  // Fix 1: the member-search <input> row must never be handed to the shared
+  // useWindowedList virtualizer, which assumes every item is exactly ROW_HEIGHT tall -- a
+  // real <input> commonly renders taller than that due to browser UA padding/border.
+  it("does not include the member-search input row in the flattened array handed to useWindowedList", async () => {
+    await renderExpanded()
+    await screen.findByRole("treeitem", { name: /^Seattle/ })
+
+    expect(mockedUseWindowedList).toHaveBeenCalled()
+    const lastCallRows = mockedUseWindowedList.mock.calls[mockedUseWindowedList.mock.calls.length - 1][0] as ReadonlyArray<{
+      readonly kind: string
+    }>
+    expect(lastCallRows.some((row) => row.kind === "member-search")).toBe(false)
+    // Sanity: the actual (bounded, growable) member rows are still windowed as expected.
+    expect(lastCallRows.filter((row) => row.kind === "member")).toHaveLength(2)
+
+    // The search input itself still renders, just outside the windowed rows array.
+    expect(screen.getByLabelText("Search City values")).toBeInTheDocument()
+  })
+
+  // Fix 2: member-status/member-capped rows are plain, non-interactive <div>s with no
+  // tabIndex/ref -- arrow-key focus must skip over them rather than getting stuck trying to
+  // .focus() an unreachable target.
+  it("ArrowDown from the row above an inert status row skips it and lands on the next focusable row", async () => {
+    mockedSearchMembers.mockResolvedValueOnce(response({ members: [] }))
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithOneTable())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /Geography/ }))
+    const cityLeaf = screen.getByRole("treeitem", { name: /City, column, Geography/ })
+    await user.click(screen.getByRole("button", { name: /Expand City values/ }))
+    await screen.findByText(/No matching values/)
+
+    // Geography::City is the only column in Geography, so the row directly after the
+    // inert "No matching values." status row is the next table, Sales.
+    cityLeaf.focus()
+    await user.keyboard("{ArrowDown}")
+
+    expect(screen.getByRole("treeitem", { name: /^Sales$/ })).toHaveFocus()
+
+    // Pressing ArrowDown again should not get stuck recomputing the same unreachable
+    // target -- it should keep moving through the (now-focusable) tree.
+    await user.keyboard("{ArrowUp}")
+    expect(cityLeaf).toHaveFocus()
+  })
+
+  // Fix 3: switching the expanded column must never render the previous column's captions
+  // under the newly-expanded column's header, not even for a single paint. useMemberSearch
+  // resets its status/members via a passive effect that only commits one render AFTER the
+  // target column changes, so a naive `findByRole` (which retries, well past that render)
+  // can't catch this. This test instead dispatches the toggle as a raw DOM event (bypassing
+  // user-event's act()-wrapped helper, which flushes updates AND their resulting effects
+  // together) and awaits exactly one microtask tick -- enough for React's batched update
+  // from the click to render and commit, but before the scheduler gets a chance to run the
+  // (macrotask-scheduled) passive effect that would otherwise paper over the stale render.
+  it("never shows the previous column's members under the newly-expanded column, even for one paint", async () => {
+    const { user } = await renderExpanded()
+    await screen.findByRole("treeitem", { name: /^Seattle/ })
+
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+
+    let resolveCalendarYear: (value: MemberSearchResponse) => void = () => {}
+    mockedSearchMembers.mockImplementationOnce(
+      () =>
+        new Promise<MemberSearchResponse>((resolve) => {
+          resolveCalendarYear = resolve
+        }),
+    )
+
+    const expandCalendarYearButton = screen.getByRole("button", { name: /Expand CalendarYear values/ })
+    expandCalendarYearButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    await Promise.resolve()
+
+    expect(screen.queryByRole("treeitem", { name: /^Seattle/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("treeitem", { name: /^Toronto/ })).not.toBeInTheDocument()
+
+    await waitFor(() =>
+      expect(mockedSearchMembers).toHaveBeenLastCalledWith("model-1", "column::Date::CalendarYear", undefined, 50),
+    )
+    resolveCalendarYear({ dataType: "string", members: [{ key: "2020", caption: "2020" }], hasMore: false })
+    expect(await screen.findByRole("treeitem", { name: /^2020/ })).toBeInTheDocument()
+  })
+
+  // Gap 2 (code-reviewer, test-coverage): the same fix as above, but crossing kinds -- a
+  // COLUMN's expanded members first, then a LEVEL's. isMemberDataCurrent/pushMemberRows must
+  // not show the previous column's stale members under the newly-expanded level, not even
+  // for one paint. Structure/assertions mirror the column-to-column test above exactly.
+  it("never shows the previous column's members under a newly-expanded LEVEL, even for one paint", async () => {
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithColumnAndHierarchy())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /^Geography$/ }))
+    await user.click(screen.getByRole("button", { name: /Expand City values/ }))
+    await screen.findByRole("treeitem", { name: /^Seattle/ })
+
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ }))
+
+    let resolveYear: (value: MemberSearchResponse) => void = () => {}
+    mockedSearchMembers.mockImplementationOnce(
+      () =>
+        new Promise<MemberSearchResponse>((resolve) => {
+          resolveYear = resolve
+        }),
+    )
+
+    const expandYearButton = screen.getByRole("button", { name: /Expand Year values/ })
+    expandYearButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    await Promise.resolve()
+
+    expect(screen.queryByRole("treeitem", { name: /^Seattle/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("treeitem", { name: /^Toronto/ })).not.toBeInTheDocument()
+
+    await waitFor(() =>
+      expect(mockedSearchMembers).toHaveBeenLastCalledWith("model-1", "column::Date::CalendarYear", undefined, 50),
+    )
+    resolveYear({ dataType: "string", members: [{ key: "2020", caption: "2020" }], hasMore: false })
+    expect(await screen.findByRole("treeitem", { name: /^2020/ })).toBeInTheDocument()
+  })
+})
+
+// TASK-0017: Hierarchy/Level.
+describe("ModelExplorer hierarchy and level browsing", () => {
+  it("expands a table to reveal its Hierarchies, then expands a hierarchy to reveal its levels", async () => {
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithHierarchy())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    const hierarchyRow = screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ })
+    expect(hierarchyRow).toHaveAttribute("aria-level", "2")
+    expect(hierarchyRow).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByRole("treeitem", { name: /Year, level, Calendar/ })).not.toBeInTheDocument()
+
+    await user.click(hierarchyRow)
+
+    const levelRow = screen.getByRole("treeitem", { name: /Year, level, Calendar/ })
+    expect(hierarchyRow).toHaveAttribute("aria-expanded", "true")
+    expect(levelRow).toHaveAttribute("aria-level", "3")
+  })
+
+  it("keyboard ArrowRight/ArrowLeft expands and collapses a hierarchy, same as table nodes", async () => {
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithHierarchy())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    const hierarchyRow = screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ })
+    hierarchyRow.focus()
+    await user.keyboard("{ArrowRight}")
+    expect(screen.getByRole("treeitem", { name: /Year, level, Calendar/ })).toBeInTheDocument()
+
+    hierarchyRow.focus()
+    await user.keyboard("{ArrowLeft}")
+    expect(screen.queryByRole("treeitem", { name: /Year, level, Calendar/ })).not.toBeInTheDocument()
+  })
+
+  it("inserts a level via Enter into Rows by default, using its own level:: object ID", async () => {
+    const user = userEvent.setup()
+    const onInsert = vi.fn()
+    const index = buildExplorerIndex(metadataWithHierarchy())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={onInsert}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ }))
+    const levelLeaf = screen.getByRole("treeitem", { name: /Year, level, Calendar/ })
+    levelLeaf.focus()
+    await user.keyboard("{Enter}")
+
+    expect(onInsert).toHaveBeenCalledWith("rows", "level::Date::Calendar::Year")
+  })
+
+  it("expanding a level's member browsing fetches values via the underlying column's object ID, not the level's own ID", async () => {
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithHierarchy())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ }))
+    await user.click(screen.getByRole("button", { name: /Expand Year values/ }))
+
+    expect(mockedSearchMembers).toHaveBeenCalledWith("model-1", "column::Date::CalendarYear", undefined, 50)
+    expect(await screen.findByRole("treeitem", { name: /^Seattle/ })).toBeInTheDocument()
+  })
+
+  it("selecting a level's member calls onInsertMember with the underlying column's object ID", async () => {
+    const user = userEvent.setup()
+    const onInsertMember = vi.fn()
+    const index = buildExplorerIndex(metadataWithHierarchy())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={onInsertMember}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ }))
+    await user.click(screen.getByRole("button", { name: /Expand Year values/ }))
+
+    const seattle = await screen.findByRole("treeitem", { name: /^Seattle/ })
+    await user.dblClick(seattle)
+
+    expect(onInsertMember).toHaveBeenCalledWith(
+      "column::Date::CalendarYear",
+      { key: "Seattle", caption: "Seattle" },
+      "string",
+    )
+  })
+
+  it("a level's own member list is aria-level 4 (one deeper than a column's aria-level 3)", async () => {
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithHierarchy())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ }))
+    await user.click(screen.getByRole("button", { name: /Expand Year values/ }))
+
+    const seattle = await screen.findByRole("treeitem", { name: /^Seattle/ })
+    expect(seattle).toHaveAttribute("aria-level", "4")
+  })
+
+  it("has no automated accessibility violations with a hierarchy and its level's members expanded", async () => {
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithHierarchy())
+    const { container } = render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ }))
+    await user.click(screen.getByRole("button", { name: /Expand Year values/ }))
+    await screen.findByRole("treeitem", { name: /^Seattle/ })
+
+    const results = await axe(container, { rules: { region: { enabled: false } } })
+    expect(results).toHaveNoViolations()
+  })
+})

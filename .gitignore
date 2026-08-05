@@ -1,0 +1,39 @@
+# Local agent preferences and approvals
+.claude/settings.local.json
+CLAUDE.local.md
+.vibe/commands.detected.yaml
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+secrets.*
+appsettings.*.local.json
+appsettings.Production.json
+
+# IDE / OS
+.vs/
+.vscode/*.local.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Build output
+bin/
+obj/
+node_modules/
+dist/
+coverage/
+TestResults/
+*.user
+*.suo
+
+# Local exports and diagnostics
+exports/
+diagnostics/
+*.trace
+*.dmp

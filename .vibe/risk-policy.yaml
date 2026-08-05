@@ -1,0 +1,60 @@
+version: 1
+levels:
+  low:
+    examples:
+      - documentation-only edit
+      - isolated presentational UI change
+      - test naming or fixture cleanup
+    required_agents:
+      - developer
+    required_checks:
+      - relevant targeted validation
+      - diff review
+  medium:
+    examples:
+      - new component or endpoint
+      - analysis-state command
+      - save/open behavior
+      - query lifecycle or export format
+    required_agents:
+      - developer
+      - test-engineer
+      - code-reviewer
+    required_checks:
+      - unit tests
+      - lint and type check
+      - build
+      - documentation impact
+  high:
+    examples:
+      - authentication or effective identity
+      - RLS or OLS behavior
+      - DAX compiler or literal serialization
+      - cache security context
+      - secrets or connection catalog
+      - irreversible database migration
+      - production infrastructure
+      - arbitrary query capability
+      - dependency vulnerability remediation
+    required_agents:
+      - architect
+      - developer
+      - test-engineer
+      - security-reviewer
+      - code-reviewer
+    required_checks:
+      - threat-focused review
+      - integration and negative tests
+      - security and dependency checks
+      - explicit approval for irreversible or production actions
+
+approval_required:
+  - destructive filesystem operations
+  - git reset --hard, git clean, force push, or history rewriting
+  - push, pull request creation, branch deletion, or tag publication
+  - production infrastructure changes
+  - irreversible migrations
+  - reading or printing secret files
+  - enabling arbitrary DAX or MDX execution
+  - lowering security or query limits
+  - changing identity delegation strategy

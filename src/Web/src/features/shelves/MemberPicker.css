@@ -1,0 +1,59 @@
+/* Member picker dialog styles. Contract: docs/ux/INTERACTIONS.md "Context filters".
+   Reuses the workspace shell's neutral color/spacing tokens (see src/Web/src/index.css
+   ":root") rather than introducing a new palette. */
+
+.member-picker__overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.member-picker {
+  background: var(--bg, #ffffff);
+  border: 1px solid var(--border, #d0d0d5);
+  border-radius: 6px;
+  padding: 16px;
+  width: min(420px, 90vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.member-picker__mode {
+  display: flex;
+  gap: 16px;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+
+.member-picker__list {
+  overflow-y: auto;
+  flex: 1;
+  min-height: 100px;
+  border: 1px solid var(--border, #d0d0d5);
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+
+.member-picker__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.member-picker__status {
+  min-height: 1.2em;
+}
+
+.member-picker__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
