@@ -119,6 +119,11 @@ export function AppShell() {
   const [replaceTarget, setReplaceTarget] = useState<ReplaceTarget | null>(null)
   const [editingFilterObjectId, setEditingFilterObjectId] = useState<string | null>(null)
   const [autoRun, setAutoRun] = useState(true)
+  // Client-only layout UI state (not part of AnalysisDefinition): hiding the shelves
+  // and/or properties panel gives the freed space to the crosstab grid, independently
+  // per panel, per the user's own request.
+  const [shelvesCollapsed, setShelvesCollapsed] = useState(false)
+  const [propertiesCollapsed, setPropertiesCollapsed] = useState(false)
   const { message, announce } = useLiveAnnouncer()
   // Lets a single caller-composed announcement (e.g. handleInsertMember's "<member> added
   // to <column> filter.") pre-empt the generic per-command-type text the lastCommandType
@@ -486,7 +491,7 @@ export function AppShell() {
         )}
       </div>
 
-      <div className="app-shell__body">
+      <div className={"app-shell__body" + (propertiesCollapsed ? " app-shell__body--properties-collapsed" : "")}>
         <ModelExplorer
           index={explorerIndex}
           status={metadata.status}
@@ -500,17 +505,29 @@ export function AppShell() {
         />
 
         <div className="app-shell__workspace">
-          <AxisShelves
-            definition={history.definition}
-            describe={(objectId) => explorerIndex?.describe(objectId)}
-            dispatchCommand={history.dispatchCommand}
-            replaceTarget={replaceTarget}
-            onArmReplace={handleArmReplace}
-            onCancelReplace={handleCancelReplace}
-            onInvalidDrop={handleInvalidDrop}
-            onEditFilter={handleEditFilter}
-            onAddMember={handleInsertMember}
-          />
+          <div className="app-shell__panel-toggle-bar">
+            <button
+              type="button"
+              className="app-shell__panel-toggle-button"
+              onClick={() => setShelvesCollapsed((collapsed) => !collapsed)}
+              aria-expanded={!shelvesCollapsed}
+            >
+              {shelvesCollapsed ? "▸ Show shelves" : "▾ Hide shelves"}
+            </button>
+          </div>
+          {!shelvesCollapsed && (
+            <AxisShelves
+              definition={history.definition}
+              describe={(objectId) => explorerIndex?.describe(objectId)}
+              dispatchCommand={history.dispatchCommand}
+              replaceTarget={replaceTarget}
+              onArmReplace={handleArmReplace}
+              onCancelReplace={handleCancelReplace}
+              onInvalidDrop={handleInvalidDrop}
+              onEditFilter={handleEditFilter}
+              onAddMember={handleInsertMember}
+            />
+          )}
           <CrosstabPanel
             hasModel={selectedId !== null}
             isQueryable={isQueryableDefinition(history.definition)}
@@ -521,12 +538,26 @@ export function AppShell() {
           />
         </div>
 
-        <aside className="app-shell__properties" aria-label="Properties">
-          <AnalysisSettingsPanel
-            definition={history.definition}
-            describe={(objectId) => explorerIndex?.describe(objectId)}
-            dispatchCommand={history.dispatchCommand}
-          />
+        <aside
+          className={"app-shell__properties" + (propertiesCollapsed ? " app-shell__properties--collapsed" : "")}
+          aria-label="Properties"
+        >
+          <button
+            type="button"
+            className="app-shell__panel-toggle-button"
+            onClick={() => setPropertiesCollapsed((collapsed) => !collapsed)}
+            aria-expanded={!propertiesCollapsed}
+            aria-label={propertiesCollapsed ? "Show Properties panel" : "Hide Properties panel"}
+          >
+            {propertiesCollapsed ? "◂" : "Hide ▸"}
+          </button>
+          {!propertiesCollapsed && (
+            <AnalysisSettingsPanel
+              definition={history.definition}
+              describe={(objectId) => explorerIndex?.describe(objectId)}
+              dispatchCommand={history.dispatchCommand}
+            />
+          )}
         </aside>
       </div>
 

@@ -267,6 +267,47 @@ describe("AppShell", () => {
     await waitFor(() => expect(screen.getByRole("group", { name: "Crosstab result grid" })).toBeInTheDocument())
   })
 
+  it("hides and re-shows the shelves panel independently of the Properties panel", async () => {
+    mockedGetConnections.mockResolvedValue([connection("model-1")])
+    mockedGetModelMetadata.mockResolvedValue(metadata("model-1"))
+    const user = userEvent.setup()
+
+    render(<AppShell />)
+    await waitFor(() => expect(screen.getByRole("treeitem", { name: /Date/ })).toBeInTheDocument())
+
+    expect(screen.getByRole("heading", { name: "Rows" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "Totals" })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "▾ Hide shelves" }))
+
+    expect(screen.queryByRole("heading", { name: "Rows" })).not.toBeInTheDocument()
+    // Properties panel is untouched by the shelves toggle.
+    expect(screen.getByRole("heading", { name: "Totals" })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "▸ Show shelves" }))
+    expect(screen.getByRole("heading", { name: "Rows" })).toBeInTheDocument()
+  })
+
+  it("hides and re-shows the Properties panel independently of the shelves panel", async () => {
+    mockedGetConnections.mockResolvedValue([connection("model-1")])
+    mockedGetModelMetadata.mockResolvedValue(metadata("model-1"))
+    const user = userEvent.setup()
+
+    render(<AppShell />)
+    await waitFor(() => expect(screen.getByRole("treeitem", { name: /Date/ })).toBeInTheDocument())
+
+    expect(screen.getByRole("heading", { name: "Totals" })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Hide Properties panel" }))
+
+    expect(screen.queryByRole("heading", { name: "Totals" })).not.toBeInTheDocument()
+    // Shelves panel is untouched by the Properties toggle.
+    expect(screen.getByRole("heading", { name: "Rows" })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Show Properties panel" }))
+    expect(screen.getByRole("heading", { name: "Totals" })).toBeInTheDocument()
+  })
+
   it("opens the member picker from a Context Filters chip, applies a selection, and shows the filter summary", async () => {
     mockedGetConnections.mockResolvedValue([connection("model-1")])
     mockedGetModelMetadata.mockResolvedValue(metadata("model-1"))

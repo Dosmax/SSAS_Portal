@@ -6,7 +6,11 @@
 .app-shell {
   display: flex;
   flex-direction: column;
-  min-height: 100svh;
+  /* A hard cap, not a floor: `min-height` here let the whole document grow past the
+     viewport whenever crosstab content was tall, which is what made the *page* scroll
+     instead of just the crosstab body (the min-height: 0 cascade below only works if
+     something upstream actually clamps the available height in the first place). */
+  height: 100svh;
   width: 100%;
   box-sizing: border-box;
   font: 15px/1.4 system-ui, "Segoe UI", Roboto, sans-serif;
@@ -56,6 +60,23 @@
   min-height: 0;
 }
 
+.app-shell__body--properties-collapsed {
+  grid-template-columns: 280px 1fr 32px;
+}
+
+/* Scroll containment: a CSS grid item's default min-height is `auto` (its content's
+   natural height), not 0, so without this every grid cell -- and the whole grid row with
+   it -- grows to fit its tallest child's content instead of being clamped to the
+   available viewport height. That let the *page* scroll instead of just the crosstab
+   body, dragging the shelves/properties panels along with it. min-height: 0 at every
+   nesting level (grid item here; .app-shell__workspace and .crosstab-panel already had
+   it) is what makes each panel's own `overflow: auto` the actual scroller. */
+.model-explorer,
+.app-shell__workspace,
+.app-shell__properties {
+  min-height: 0;
+}
+
 .model-explorer {
   border-right: 1px solid var(--border, #d1d5db);
   background: var(--panel-bg, #f7f8fa);
@@ -90,6 +111,11 @@
   gap: 8px;
   padding: 4px 6px;
   cursor: pointer;
+  /* Same reasoning as .shelf-chip: a table/leaf/member row is draggable (ModelExplorer.tsx)
+     and must not let the browser capture the drag gesture as a text selection instead. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: element;
 }
 
 .model-explorer__row--leaf {
@@ -161,7 +187,31 @@
   flex-direction: column;
   gap: 12px;
   padding: 12px;
-  overflow: auto;
+  /* Not a scroller itself: the shelves panel stays fixed at its natural height, and
+     CrosstabPanel (flex: 1; min-height: 0, below) takes the rest, with the crosstab
+     grid's own internal viewport (crosstab.css .crosstab-grid__viewport) as the only
+     thing that actually scrolls -- see the min-height: 0 cascade comment above. */
+  overflow: hidden;
+}
+
+.app-shell__panel-toggle-bar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.app-shell__panel-toggle-button {
+  border: 1px solid var(--border, #d1d5db);
+  border-radius: 4px;
+  background: var(--bg, #ffffff);
+  color: var(--title-dark, #374151);
+  font-size: 12px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.app-shell__panel-toggle-button:hover:not(:disabled),
+.app-shell__panel-toggle-button:focus-visible {
+  background: var(--panel-bg-dark, #eef0f3);
 }
 
 .axis-shelves {
@@ -205,6 +255,13 @@
   background: var(--panel-bg, #f7f8fa);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
   font-size: 13px;
+  cursor: grab;
+  /* A mousedown-and-drag gesture starting on the chip's own text can otherwise be
+     captured by the browser as a text selection instead of starting the native HTML5
+     drag (draggable="true" on ShelfChip.tsx), which stops the drag from ever firing. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: element;
 }
 
 .shelf-chip--replace-armed {
@@ -273,6 +330,20 @@
   background: var(--panel-bg, #f7f8fa);
   padding: 12px;
   overflow-y: auto;
+}
+
+.app-shell__properties .app-shell__panel-toggle-button {
+  margin-bottom: 8px;
+}
+
+.app-shell__properties--collapsed {
+  padding: 12px 4px;
+  display: flex;
+  justify-content: center;
+}
+
+.app-shell__properties--collapsed .app-shell__panel-toggle-button {
+  margin-bottom: 0;
 }
 
 .analysis-settings section {

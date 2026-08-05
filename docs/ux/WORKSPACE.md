@@ -43,4 +43,6 @@ Use original organization branding. The legacy yellow/gray chrome is not retaine
 
 ## Pane behavior
 
-Model Explorer and Properties are independently resizable/collapsible. Persist pane sizes as user preferences; they are not part of the saved analytical definition.
+The shelves panel (Rows/Columns/Context Filters/Measures) and the Properties pane each have an independent Hide/Show toggle, freeing their space to the crosstab grid when hidden. Model Explorer, resizable/collapsible panes generally, and persisting pane visibility/sizes as a user preference remain future work; none of this is part of the saved analytical definition.
+
+Only the crosstab grid's own body scrolls (docs/architecture/FRONTEND.md "Crosstab" sticky headers); the product bar, toolbar, shelves, and Properties pane stay fixed regardless of row/column count.
