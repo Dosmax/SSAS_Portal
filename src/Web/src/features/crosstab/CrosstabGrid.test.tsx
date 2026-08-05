@@ -53,6 +53,93 @@ describe("CrosstabGrid", () => {
     expect(screen.getByText("100")).toBeInTheDocument()
   })
 
+  // Regression test for a real horizontal-scroll bug (reported in production): sticky
+  // row-header columns and measure/data columns drifted out of sync and visually
+  // overlapped once the grid needed horizontal scroll. Root cause had two parts:
+  // (1) table-layout: auto only treats a cell's width as a HINT the browser's column-
+  // sizing algorithm can override, so the actually-rendered column width could silently
+  // drift from the width this component's own sticky `left` offsets are computed from --
+  // fixed by table-layout: fixed (crosstab.css) with this <colgroup> as the single,
+  // authoritative width source for every column, verified below; (2) a CSS specificity
+  // bug made ".crosstab-grid__corner"'s intended z-index: 3 lose to the more specific
+  // ".crosstab-grid thead th { z-index: 2 }", so a sticky row-header column rendered
+  // BEHIND (not above) a scrolled measure column instead of clipping it. Neither cause is
+  // observable through jsdom (no real layout/paint, so getBoundingClientRect and resolved
+  // stylesheet cascade don't reflect crosstab.css) -- this test covers the parts that are
+  // meaningfully verifiable here (colgroup is the sole width source and stays in sync with
+  // the same state a resize updates); the actual pixel-level "no visual overlap at any
+  // scroll position" behavior was verified manually against the real running app with
+  // Playwright at the start/middle/end of the scroll range, with screenshots, before and
+  // after the fix.
+  it("renders a <colgroup> with one authoritative <col> per row-header field and per measure column, matching header/body's own width keys", () => {
+    const result = baseResult({
+      rowFields: [
+        { objectId: "column::Customer::Id", caption: "Customer Id", dataType: "int64" },
+        { objectId: "column::Customer::Title", caption: "Title", dataType: "string" },
+      ],
+      columnFields: [],
+      columnAxis: [],
+      measures: [
+        { objectId: "measure::Sales::Amount", caption: "Amount", dataType: "double", formatString: null },
+        { objectId: "measure::Sales::Margin", caption: "Margin", dataType: "double", formatString: null },
+      ],
+      rowAxis: [member(["11000", "Mr."])],
+      cells: [[[cell(100, "100"), cell(20, "20")]]],
+    })
+
+    const { container } = render(<CrosstabGrid result={result} />)
+
+    const cols = container.querySelectorAll("colgroup col")
+    // 2 row-header fields + 2 measures (1 display column x 2 measures) = 4.
+    expect(cols).toHaveLength(4)
+    // Row-header <col>s default to ROW_HEADER_COLUMN_WIDTH (160); every <col> must have a
+    // real positive width -- a zero/undefined width here is exactly the class of bug that
+    // let a column collapse to nothing during the reported horizontal-scroll breakage.
+    for (const col of cols) {
+      const width = (col as HTMLElement).style.width
+      expect(width).not.toBe("")
+      expect(Number.parseInt(width, 10)).toBeGreaterThan(0)
+    }
+    expect((cols[0] as HTMLElement).style.width).toBe("160px")
+    expect((cols[1] as HTMLElement).style.width).toBe("160px")
+    // Un-resized measure columns get the deterministic MEASURE_COLUMN_DEFAULT_WIDTH
+    // (140px), never an unset/auto width -- table-layout: fixed requires every column to
+    // have a real width up front, not just the ones the user happened to resize.
+    expect((cols[2] as HTMLElement).style.width).toBe("140px")
+    expect((cols[3] as HTMLElement).style.width).toBe("140px")
+  })
+
+  it("keeps the <colgroup> in sync after a row-header column is resized (single source of truth for header/body/col widths)", () => {
+    const result = baseResult({
+      rowFields: [{ objectId: "column::Customer::Id", caption: "Customer Id", dataType: "int64" }],
+      columnFields: [],
+      columnAxis: [],
+      rowAxis: [member(["11000"])],
+      cells: [[[cell(100, "100")]]],
+    })
+
+    const { container } = render(<CrosstabGrid result={result} />)
+
+    const handle = screen.getByRole("separator", { name: "Resize Customer Id column" })
+    fireEvent.pointerDown(handle, { clientX: 100 })
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointermove", { clientX: 260 }))
+    })
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointerup"))
+    })
+
+    const rowHeaderCol = container.querySelector("colgroup col") as HTMLElement
+    const rowHeaderCell = screen.getByRole("rowheader", { name: "11000" })
+    // jsdom's getBoundingClientRect always reports 0 (no real layout engine), so the
+    // resize handle's own "measure the real rendered width" start point is 0 here, not
+    // 160 -- the resulting width is exactly the pointer's clientX delta (260 - 100).
+    // The <col> (authoritative for table-layout: fixed) and the body cell's own inline
+    // width must never disagree -- that drift is exactly what broke sticky offsets before.
+    expect(rowHeaderCol.style.width).toBe("160px")
+    expect(rowHeaderCell).toHaveStyle({ width: "160px" })
+  })
+
   it("shows each row field's own caption as a header, not a single merged corner cell", () => {
     const result = baseResult({
       rowFields: [

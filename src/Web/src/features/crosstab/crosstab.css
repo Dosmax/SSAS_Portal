@@ -24,7 +24,20 @@
   border-collapse: separate;
   border-spacing: 0;
   font-variant-numeric: tabular-nums;
-  min-width: 100%;
+  /* table-layout: fixed makes the <colgroup> in CrosstabGrid.tsx authoritative: column
+     widths come ONLY from it (or a row's first appearance of a column), never redrawn
+     from later rows' content or stretched to fill leftover space. The default `auto`
+     layout only treats a cell's width/min-width/max-width as hints the sizing algorithm
+     is free to override -- e.g. this table's own former `min-width: 100%` (removed
+     below) could force the browser to redistribute extra width across columns however it
+     chose, silently drifting the actually-rendered column widths away from the
+     JS-tracked widths CrosstabGrid.tsx's sticky `left` offsets are computed from. That
+     drift is what caused columns to overlap/compress once horizontal scroll was needed --
+     `fixed` removes the redistribution entirely, so rendered geometry always matches the
+     offset math. Not stretching to 100% width also means the table's true content width
+     is now the honest sum of its own columns, so the scrollable range starts/ends exactly
+     at the real content boundaries instead of an artificially inflated one. */
+  table-layout: fixed;
 }
 
 .crosstab-grid th,
@@ -62,8 +75,19 @@
 }
 
 /* The corner cell (row-header column headers) must stay above both the sticky header
-   rows and the sticky row-header column, since it is sticky in both directions. */
-.crosstab-grid__corner {
+   rows and the sticky row-header column, since it is sticky in both directions.
+   Selector specificity matters here, not just the z-index value: the generic
+   ".crosstab-grid thead th" rule above (one class + two type selectors, specificity
+   0,1,2) is MORE specific than a lone ".crosstab-grid__corner" class (0,1,0) would be, so
+   a plain ".crosstab-grid__corner { z-index: 3 }" rule loses the cascade and the corner
+   cell silently gets z-index: 2 from the generic rule instead -- tied with
+   .crosstab-grid__measure-header's own z-index: 2. Two sticky siblings tied at the same
+   z-index paint in DOM order (measure-header cells come after corner cells in each header
+   row), so the corner column was rendering BEHIND, not above, any measure/data column
+   whose scrolled position happened to overlap it -- exactly the "sticky row-header field
+   disappears while scrolling" symptom. ".crosstab-grid thead th.crosstab-grid__corner"
+   (0,2,2) is what actually beats the generic rule. */
+.crosstab-grid thead th.crosstab-grid__corner {
   position: sticky;
   left: 0;
   z-index: 3;

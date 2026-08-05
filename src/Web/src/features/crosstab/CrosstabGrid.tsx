@@ -36,6 +36,19 @@ import "./crosstab.css"
 
 const ROW_HEIGHT = 32
 const ROW_HEADER_COLUMN_WIDTH = 160
+// Root cause of the horizontal-scroll column-overlap bug: with the default
+// `table-layout: auto`, a <th>/<td>'s width/min-width/max-width are only HINTS to the
+// browser's column-sizing algorithm, not hard constraints -- when the table's own
+// `min-width: 100%` (crosstab.css) forces extra width beyond the sum of column content,
+// the browser is free to redistribute that extra space across columns however it likes,
+// which can render a column narrower or wider than the JS-tracked width this file's own
+// `left` sticky-offset math assumes. The two silently drift apart, and a sticky column's
+// `left` ends up pointing at the wrong on-screen position -- overlap/compression that
+// only shows up once there's enough columns to actually need horizontal scroll. Every
+// data/measure column (not just row-header ones) now needs its own deterministic width
+// up front, via <colgroup>, for `table-layout: fixed` (below) to make column widths
+// authoritative and immune to this class of drift.
+const MEASURE_COLUMN_DEFAULT_WIDTH = 140
 const MIN_COLUMN_WIDTH = 60
 const RESIZE_KEYBOARD_STEP = 16
 const DRILL_KEY_SEPARATOR = "\u0001"
@@ -221,6 +234,12 @@ export function CrosstabGrid(props: CrosstabGridProps) {
     [displayColumns.length, measureCount],
   )
 
+  // Single source of truth for the measure-header row, the <colgroup>, and (by construction
+  // of the same widthKey below) every body <td> -- one placeholder "Value" measure when the
+  // analysis has none yet, matching the placeholder AxisMember column below.
+  const measuresForHeader =
+    result.measures.length > 0 ? result.measures : [{ objectId: "measure", caption: "Value", dataType: "string", formatString: null }]
+
   const handleToggleRow = (member: AxisMember) => {
     const key = collapseKeyFor(member)
     if (collapsedRowKeys.has(key)) onDrillUp?.("rows", key)
@@ -242,6 +261,25 @@ export function CrosstabGrid(props: CrosstabGridProps) {
       aria-label="Crosstab result grid"
     >
       <table className="crosstab-grid" aria-rowcount={visibleRows.length + columnHeaderRowCount}>
+        {/* Authoritative column widths for table-layout: fixed (crosstab.css) -- the
+            browser uses ONLY these, never later per-cell width styles, which is what
+            keeps every column's actual rendered width permanently in sync with the
+            sticky `left` offsets computed from this same state above. One <col> per
+            row-header field, then one per (displayColumns x measure) leaf, in exactly
+            the iteration order the header row and every body row below also use. */}
+        <colgroup>
+          {Array.from({ length: rowFieldCount }).map((_, fieldIndex) => (
+            <col key={fieldIndex} style={{ width: rowHeaderWidthFor(fieldIndex) }} />
+          ))}
+          {displayColumns.flatMap((_member, columnIndex) =>
+            measuresForHeader.map((measure, measureIndex) => (
+              <col
+                key={columnIndex + "-" + measure.objectId}
+                style={{ width: columnWidths[columnIndex + "-" + measureIndex] ?? MEASURE_COLUMN_DEFAULT_WIDTH }}
+              />
+            )),
+          )}
+        </colgroup>
         <thead>
           {result.columnFields.map((field, fieldIndex) => (
             <tr key={field.objectId} style={{ height: ROW_HEIGHT }}>
@@ -308,24 +346,22 @@ export function CrosstabGrid(props: CrosstabGridProps) {
               )
             })}
             {displayColumns.flatMap((_member, columnIndex) =>
-              (result.measures.length > 0 ? result.measures : [{ objectId: "measure", caption: "Value", dataType: "string", formatString: null }]).map(
-                (measure, measureIndex) => {
-                  const widthKey = columnIndex + "-" + measureIndex
-                  const width = columnWidths[widthKey]
-                  return (
-                    <th
-                      key={columnIndex + "-" + measure.objectId}
-                      scope="col"
-                      className="crosstab-grid__measure-header"
-                      style={{ top: result.columnFields.length * ROW_HEIGHT, width, minWidth: width, maxWidth: width }}
-                      aria-label={measure.caption}
-                    >
-                      {measure.caption}
-                      <ColumnResizeHandle currentWidth={width} onResize={(next) => setColumnWidth(widthKey, next)} label={measure.caption} />
-                    </th>
-                  )
-                },
-              ),
+              measuresForHeader.map((measure, measureIndex) => {
+                const widthKey = columnIndex + "-" + measureIndex
+                const width = columnWidths[widthKey] ?? MEASURE_COLUMN_DEFAULT_WIDTH
+                return (
+                  <th
+                    key={columnIndex + "-" + measure.objectId}
+                    scope="col"
+                    className="crosstab-grid__measure-header"
+                    style={{ top: result.columnFields.length * ROW_HEIGHT, width, minWidth: width, maxWidth: width }}
+                    aria-label={measure.caption}
+                  >
+                    {measure.caption}
+                    <ColumnResizeHandle currentWidth={width} onResize={(next) => setColumnWidth(widthKey, next)} label={measure.caption} />
+                  </th>
+                )
+              }),
             )}
           </tr>
         </thead>
