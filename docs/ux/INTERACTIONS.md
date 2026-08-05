@@ -21,9 +21,12 @@
   (never an unbounded full enumeration). A Level can also expand to browse its member
   values via the same path, using the level's underlying column's object ID (TASK-0017).
   Only one column/level's member list is expanded/fetched at a time, to bound concurrent
-  member-search load from tree browsing alone. Selecting a member adds the column/level
-  to Context Filters (if not already present) with that value included, appending to any
-  values already selected rather than replacing them.
+  member-search load from tree browsing alone. Selecting a member (double-click, Enter, or
+  dragging the member row onto the Context Filters shelf) adds the column/level to Context
+  Filters (if not already present) with that value included, appending to any values
+  already selected rather than replacing them. A member dropped on any other shelf
+  (Rows/Columns/Measures) is an invalid drop, since a member only ever inserts as a filter
+  value.
 - Eligible objects support drag, double-click default insertion, context insertion, and information.
 - Default: measure → Measures; column/level/hierarchy → Rows.
 - OLS-hidden objects are absent, including hidden hierarchies/levels and levels under hidden
@@ -59,6 +62,7 @@
 - Selection may target cell, row header, column header, or range for copy/context actions; no spreadsheet editing.
 - Virtualize large results.
 - Sorting, overall Top/Bottom N, visible-item limits, swap axes, totals, blank/zero suppression, and formatting are reversible commands.
+- Row-header and measure/data columns are resizable via a drag handle on the header cell's right edge, or ArrowLeft/ArrowRight while the handle is focused (keyboard equivalent, ARIA `separator` pattern). Column widths are client-side rendering state only, reset per grid instance -- not part of AnalysisDefinition/the server contract, same as drill (expand/collapse) state.
 
 ## Menus
 

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace SsasStudio.Domain.Query;
 
 public sealed record AxisFieldDescriptor(string ObjectId, string Caption, string DataType);
@@ -23,7 +25,14 @@ public sealed record AxisMember(
     IReadOnlyList<string?> DisplayValues,
     bool IsSubtotal,
     bool IsGrandTotal,
-    IReadOnlyList<bool> FieldIsRolledUp);
+    // Serialized as "rolledUpFields" (not the default camelCase "fieldIsRolledUp") to match
+    // the frontend's AxisMember.rolledUpFields (src/Web/src/api/types.ts) -- a name mismatch
+    // here previously meant every real (non-mocked) query response left the frontend field
+    // undefined, crashing CrosstabGrid.tsx's subtotalBoundary on the very first real result
+    // with an unhandled "Cannot read properties of undefined (reading 'findIndex')". Frontend
+    // component tests never caught this because they construct QueryResult fixtures directly
+    // as TS objects, bypassing the real JSON serialization boundary entirely.
+    [property: JsonPropertyName("rolledUpFields")] IReadOnlyList<bool> FieldIsRolledUp);
 
 /// <summary>
 /// Distinguishes <c>BLANK</c>/no fact, numeric zero, and formatted-empty text per

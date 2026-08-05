@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useReducer } from "react"
 import type { AnalysisCommand, AnalysisDefinition, ObjectAuthorization } from "./analysisState"
-import { applyAnalysisCommand, createEmptyDefinition } from "./analysisState"
+import { EMPTY_DRILL, applyAnalysisCommand, createEmptyDefinition } from "./analysisState"
 
 export const MAX_HISTORY = 20
 
@@ -75,7 +75,17 @@ function historyReducer(state: HistoryState, action: HistoryAction): HistoryStat
     }
 
     case "load":
-      return { past: [], present: action.definition, future: [], lastError: null, lastCommandType: null }
+      // A fetched/saved AnalysisDefinition's JSON never contains `drill` (client-only,
+      // not part of the server contract -- see EMPTY_DRILL's doc comment), so it must be
+      // backfilled here. Without this, the very next command crashes finalizeDefinition,
+      // which unconditionally reads next.drill.collapsedRowKeys.
+      return {
+        past: [],
+        present: { ...action.definition, drill: action.definition.drill ?? EMPTY_DRILL },
+        future: [],
+        lastError: null,
+        lastCommandType: null,
+      }
 
     default:
       return state

@@ -26,7 +26,7 @@ Use original organization branding. The legacy yellow/gray chrome is not retaine
 
 1. After model selection show metadata and empty shelves.
 2. Grid instruction: “Add at least one measure and one row or column field.”
-3. When valid state first exists, auto-run unless Manual Run/Get Data Later is enabled.
+3. When valid state first exists, auto-run (debounced ~300ms after each change) unless the toolbar's "Auto-run" checkbox is unchecked, in which case only the explicit Run Query button executes the query. The checkbox is client-side UI state only, not part of AnalysisDefinition.
 
 ## Loading and refresh
 

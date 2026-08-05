@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import { axe } from "jest-axe"
 import { describe, expect, it, vi } from "vitest"
 import { CrosstabGrid } from "./CrosstabGrid"
@@ -51,6 +51,54 @@ describe("CrosstabGrid", () => {
     expect(screen.getByRole("columnheader", { name: "Amount" })).toBeInTheDocument()
     expect(screen.getByRole("rowheader", { name: "2012" })).toBeInTheDocument()
     expect(screen.getByText("100")).toBeInTheDocument()
+  })
+
+  it("shows each row field's own caption as a header, not a single merged corner cell", () => {
+    const result = baseResult({
+      rowFields: [
+        { objectId: "column::Customer::Gender", caption: "Gender", dataType: "string" },
+        { objectId: "column::Customer::MaritalStatus", caption: "Marital Status", dataType: "string" },
+      ],
+      columnFields: [],
+      columnAxis: [],
+      rowAxis: [member(["M", "S"])],
+      cells: [[[cell(10, "10")]]],
+    })
+
+    render(<CrosstabGrid result={result} />)
+
+    expect(screen.getByRole("columnheader", { name: "Gender" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "Marital Status" })).toBeInTheDocument()
+  })
+
+  it("resizes a row-header column via pointer drag on its resize handle", () => {
+    render(<CrosstabGrid result={baseResult()} />)
+
+    const handle = screen.getByRole("separator", { name: "Resize Year column" })
+    fireEvent.pointerDown(handle, { clientX: 100 })
+    // Dispatched directly on window (not via a testing-library helper on a rendered
+    // element), so React 18 automatic batching schedules the resulting state update
+    // asynchronously -- act() flushes it before the assertions below read the DOM.
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointermove", { clientX: 300 }))
+    })
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointerup"))
+    })
+
+    expect(handle).toHaveAttribute("aria-valuenow", "200")
+    expect(screen.getByRole("rowheader", { name: "2012" })).toHaveStyle({ width: "200px" })
+  })
+
+  it("resizes a measure column via ArrowRight/ArrowLeft while its resize handle is focused (keyboard equivalent of drag)", () => {
+    render(<CrosstabGrid result={baseResult()} />)
+
+    const handle = screen.getByRole("separator", { name: "Resize Amount column" })
+    handle.focus()
+    fireEvent.keyDown(handle, { key: "ArrowRight" })
+
+    expect(handle).toHaveAttribute("aria-valuenow", "16")
+    expect(screen.getByText("100").closest("td")).toHaveStyle({ width: "16px" })
   })
 
   it("applies subtotal and grand-total styling classes to row and column headers", () => {

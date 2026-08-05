@@ -3,12 +3,22 @@
 // keyboard-accessible menu (docs/ux/INTERACTIONS.md "Axis shelves").
 
 import type { AxisName } from "../../state/analysisState"
+import type { MemberValue } from "../../api/types"
 import type { ActionMenuItem } from "../common/ActionMenu"
 import { ShelfChip, type ShelfChipData } from "./ShelfChip"
 
 export interface ExplorerDragPayload {
   readonly objectId: string
   readonly kind: string
+}
+
+// A dragged member row from the Model Explorer (docs/ux/INTERACTIONS.md "Selecting a
+// member adds the column/level to Context Filters"). Drag is the pointer equivalent of
+// that same double-click/Enter action, so it only lands on the filters axis.
+export interface ExplorerMemberDragPayload {
+  readonly objectId: string
+  readonly member: MemberValue
+  readonly dataType: string
 }
 
 export interface ShelfDragPayload {
@@ -33,12 +43,17 @@ export interface ShelfProps {
   readonly onInvalidDrop: (reason: string) => void
   // Only meaningful for the filters axis; Shelf passes it straight through per chip.
   readonly onEditFilter?: (objectId: string) => void
+  // Handles a dragged member (docs/ux/INTERACTIONS.md "Selecting a member adds the
+  // column/level to Context Filters"). Only wired for the filters axis; a member dropped
+  // on any other axis is an invalid drop.
+  readonly onAddMember?: (objectId: string, member: MemberValue, dataType: string) => void
   // Per-chip extra actions (sort/Top-Bottom-N shortcuts); undefined for shelves with none.
   readonly extraMenuItemsFor?: (item: ShelfChipData) => readonly ActionMenuItem[]
 }
 
 const EXPLORER_MIME = "application/x-ssas-object"
 const SHELF_MIME = "application/x-ssas-shelf-item"
+const MEMBER_MIME = "application/x-ssas-member"
 
 export function Shelf(props: ShelfProps) {
   const {
@@ -57,6 +72,7 @@ export function Shelf(props: ShelfProps) {
     onCancelReplace,
     onInvalidDrop,
     onEditFilter,
+    onAddMember,
     extraMenuItemsFor,
   } = props
 
@@ -67,6 +83,20 @@ export function Shelf(props: ShelfProps) {
       try {
         const parsed = JSON.parse(shelfPayload) as ShelfDragPayload
         onMove(parsed.objectId, parsed.fromAxis)
+      } catch {
+        onInvalidDrop("Could not read the dropped item.")
+      }
+      return
+    }
+    const memberPayload = event.dataTransfer.getData(MEMBER_MIME)
+    if (memberPayload) {
+      try {
+        const parsed = JSON.parse(memberPayload) as ExplorerMemberDragPayload
+        if (axis !== "filters" || !onAddMember) {
+          onInvalidDrop("Values can only be dropped on Context Filters.")
+          return
+        }
+        onAddMember(parsed.objectId, parsed.member, parsed.dataType)
       } catch {
         onInvalidDrop("Could not read the dropped item.")
       }

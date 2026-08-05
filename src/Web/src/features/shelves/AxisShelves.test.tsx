@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { axe } from "jest-axe"
 import { describe, expect, it, vi } from "vitest"
@@ -346,5 +346,58 @@ describe("AxisShelves", () => {
     )
 
     expect(screen.getByRole("listitem", { name: /Amount.*sorted descending/ })).toBeInTheDocument()
+  })
+
+  // Drag equivalent of double-click/Enter on a Model Explorer member row (see
+  // ModelExplorer.tsx's member row and docs/ux/INTERACTIONS.md "Selecting a member adds
+  // the column/level to Context Filters"). Only the filters shelf accepts it.
+  it("calls onAddMember when a dragged member is dropped on Context Filters", () => {
+    const onAddMember = vi.fn()
+    render(
+      <AxisShelves
+        definition={createEmptyDefinition("model-1")}
+        describe={describe_}
+        dispatchCommand={noop}
+        replaceTarget={null}
+        onArmReplace={noop}
+        onCancelReplace={noop}
+        onInvalidDrop={noop}
+        onAddMember={onAddMember}
+      />,
+    )
+    const filtersShelf = screen.getByText("Context Filters").closest(".shelf") as HTMLElement
+    const payload = JSON.stringify({
+      objectId: "column::Product::Category",
+      member: { key: "Bikes", caption: "Bikes" },
+      dataType: "string",
+    })
+    fireEvent.drop(filtersShelf, { dataTransfer: { getData: (type: string) => (type === "application/x-ssas-member" ? payload : "") } })
+    expect(onAddMember).toHaveBeenCalledWith("column::Product::Category", { key: "Bikes", caption: "Bikes" }, "string")
+  })
+
+  it("reports an invalid drop when a dragged member lands on a non-filters shelf", () => {
+    const onAddMember = vi.fn()
+    const onInvalidDrop = vi.fn()
+    render(
+      <AxisShelves
+        definition={createEmptyDefinition("model-1")}
+        describe={describe_}
+        dispatchCommand={noop}
+        replaceTarget={null}
+        onArmReplace={noop}
+        onCancelReplace={noop}
+        onInvalidDrop={onInvalidDrop}
+        onAddMember={onAddMember}
+      />,
+    )
+    const rowsShelf = screen.getByText("Rows").closest(".shelf") as HTMLElement
+    const payload = JSON.stringify({
+      objectId: "column::Product::Category",
+      member: { key: "Bikes", caption: "Bikes" },
+      dataType: "string",
+    })
+    fireEvent.drop(rowsShelf, { dataTransfer: { getData: (type: string) => (type === "application/x-ssas-member" ? payload : "") } })
+    expect(onAddMember).not.toHaveBeenCalled()
+    expect(onInvalidDrop).toHaveBeenCalledWith("Values can only be dropped on Context Filters.")
   })
 })

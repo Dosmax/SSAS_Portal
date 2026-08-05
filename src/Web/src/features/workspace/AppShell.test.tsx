@@ -230,6 +230,43 @@ describe("AppShell", () => {
     await waitFor(() => expect(screen.getByRole("group", { name: "Crosstab result grid" })).toBeInTheDocument())
   })
 
+  it("unchecking Auto-run stops automatic query execution on change, but the Run Query button still runs it", async () => {
+    mockedGetConnections.mockResolvedValue([connection("model-1")])
+    mockedGetModelMetadata.mockResolvedValue(metadata("model-1"))
+    mockedRunQuery.mockResolvedValue(queryResult("model-1"))
+    const user = userEvent.setup()
+
+    render(<AppShell />)
+    await waitFor(() => expect(screen.getByRole("treeitem", { name: /Date/ })).toBeInTheDocument())
+
+    await user.click(screen.getByRole("checkbox", { name: "Auto-run" }))
+    expect(screen.getByRole("checkbox", { name: "Auto-run" })).not.toBeChecked()
+
+    const dateNode = screen.getByRole("treeitem", { name: /Date/ })
+    dateNode.focus()
+    await user.keyboard("{Enter}")
+    const calendarYear = await screen.findByRole("treeitem", { name: /CalendarYear, column, Date/ })
+    calendarYear.focus()
+    await user.keyboard("{Enter}")
+
+    await user.click(screen.getByRole("treeitem", { name: /Sales/ }))
+    const amount = await screen.findByRole("treeitem", { name: /Amount, measure, Sales/ })
+    amount.focus()
+    await user.keyboard("{Enter}")
+
+    // A valid analysis now exists (measure + row field), but with auto-run off the query
+    // must NOT have been submitted automatically.
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(mockedRunQuery).not.toHaveBeenCalled()
+
+    const runButton = screen.getByRole("button", { name: "Run Query" })
+    expect(runButton).toBeEnabled()
+    await user.click(runButton)
+
+    await waitFor(() => expect(mockedRunQuery).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByRole("group", { name: "Crosstab result grid" })).toBeInTheDocument())
+  })
+
   it("opens the member picker from a Context Filters chip, applies a selection, and shows the filter summary", async () => {
     mockedGetConnections.mockResolvedValue([connection("model-1")])
     mockedGetModelMetadata.mockResolvedValue(metadata("model-1"))

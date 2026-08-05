@@ -3,6 +3,7 @@
 
 import type { AnalysisCommand, AnalysisDefinition, AxisName, FilterAxisItem, SortableAxis } from "../../state/analysisState"
 import type { ExplorerLeaf } from "../../state/metadataIndex"
+import type { MemberValue } from "../../api/types"
 import type { ActionMenuItem } from "../common/ActionMenu"
 import { Shelf } from "./Shelf"
 import type { ShelfChipData } from "./ShelfChip"
@@ -23,6 +24,10 @@ export interface AxisShelvesProps {
   // Opens the member picker for one Context Filters chip. Optional so existing callers/
   // tests that never exercise the member picker keep compiling unchanged.
   readonly onEditFilter?: (objectId: string) => void
+  // Handles a member dragged from the Model Explorer onto Context Filters (the drag
+  // equivalent of double-click/Enter on a member row). Optional for the same reason as
+  // onEditFilter.
+  readonly onAddMember?: (objectId: string, member: MemberValue, dataType: string) => void
 }
 
 // "Field: value" / "Field: N selected" per docs/ux/INTERACTIONS.md "Context filters".
@@ -97,7 +102,7 @@ function sortMenuItemsForAxisField(
 }
 
 export function AxisShelves(props: AxisShelvesProps) {
-  const { definition, describe, dispatchCommand, replaceTarget, onArmReplace, onCancelReplace, onInvalidDrop, onEditFilter } = props
+  const { definition, describe, dispatchCommand, replaceTarget, onArmReplace, onCancelReplace, onInvalidDrop, onEditFilter, onAddMember } = props
 
   const toChipData = (objectId: string): ShelfChipData => {
     const leaf = describe(objectId)
@@ -160,6 +165,7 @@ export function AxisShelves(props: AxisShelvesProps) {
           onCancelReplace={onCancelReplace}
           onInvalidDrop={onInvalidDrop}
           onEditFilter={shelf.axis === "filters" ? onEditFilter : undefined}
+          onAddMember={shelf.axis === "filters" ? onAddMember : undefined}
           extraMenuItemsFor={extraMenuItemsFor(shelf.axis)}
         />
       ))}

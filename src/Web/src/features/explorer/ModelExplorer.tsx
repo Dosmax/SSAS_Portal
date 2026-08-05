@@ -611,6 +611,14 @@ export function ModelExplorer(props: ModelExplorerProps) {
                   ref={(node) => {
                     rowRefs.current[key] = node
                   }}
+                  draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.effectAllowed = "copy"
+                    event.dataTransfer.setData(
+                      "application/x-ssas-member",
+                      JSON.stringify({ objectId: row.objectId, member: row.member, dataType: memberSearch.dataType ?? "string" }),
+                    )
+                  }}
                   className="model-explorer__row model-explorer__row--member"
                   aria-label={`${row.member.caption}, member of ${row.leafCaption}`}
                   onDoubleClick={() => activateMember(row.objectId, row.member)}

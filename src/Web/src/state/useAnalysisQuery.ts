@@ -47,7 +47,11 @@ function createCorrelationId(): string {
  * change" signal: historyStore.ts always returns a new object on every successful
  * command, so a new reference here is exactly one state revision.
  */
-export function useAnalysisQuery(definition: AnalysisDefinition, culture?: string): AnalysisQueryState {
+// `autoRun` (default true) gates only the debounced auto-run in the effect below;
+// `runNow` always runs immediately regardless, so the Run Query button keeps working with
+// auto-run turned off. Toggling `autoRun` back on re-runs the effect for the current
+// `definition`, catching up on any edits made while it was off.
+export function useAnalysisQuery(definition: AnalysisDefinition, culture?: string, autoRun: boolean = true): AnalysisQueryState {
   const [status, setStatus] = useState<QueryStatus>("idle")
   const [result, setResult] = useState<QueryResult | null>(null)
   const [error, setError] = useState<ApiError | Error | null>(null)
@@ -148,6 +152,8 @@ export function useAnalysisQuery(definition: AnalysisDefinition, culture?: strin
       return
     }
 
+    if (!autoRun) return
+
     if (debounceTimerRef.current !== null) {
       clearTimeout(debounceTimerRef.current)
     }
@@ -163,7 +169,7 @@ export function useAnalysisQuery(definition: AnalysisDefinition, culture?: strin
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [definition])
+  }, [definition, autoRun])
 
   useEffect(() => cancelInFlight, [cancelInFlight])
 

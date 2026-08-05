@@ -24,6 +24,11 @@
   gap: 8px;
 }
 
+.name-prompt-dialog form label {
+  display: block;
+  margin-bottom: 6px;
+}
+
 .name-prompt-dialog__actions {
   display: flex;
   justify-content: flex-end;

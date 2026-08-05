@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { axe } from "jest-axe"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -371,6 +371,21 @@ describe("ModelExplorer column member browsing", () => {
       "column::Geography::City",
       { key: "Seattle", caption: "Seattle" },
       "string",
+    )
+  })
+
+  it("a member row is draggable and carries objectId/member/dataType on the member MIME type", async () => {
+    await renderExpanded()
+
+    const seattle = await screen.findByRole("treeitem", { name: /^Seattle/ })
+    expect(seattle).toHaveAttribute("draggable", "true")
+
+    const setData = vi.fn()
+    fireEvent.dragStart(seattle, { dataTransfer: { setData, effectAllowed: "" } })
+
+    expect(setData).toHaveBeenCalledWith(
+      "application/x-ssas-member",
+      JSON.stringify({ objectId: "column::Geography::City", member: { key: "Seattle", caption: "Seattle" }, dataType: "string" }),
     )
   })
 

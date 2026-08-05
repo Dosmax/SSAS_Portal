@@ -118,6 +118,7 @@ export function AppShell() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [replaceTarget, setReplaceTarget] = useState<ReplaceTarget | null>(null)
   const [editingFilterObjectId, setEditingFilterObjectId] = useState<string | null>(null)
+  const [autoRun, setAutoRun] = useState(true)
   const { message, announce } = useLiveAnnouncer()
   // Lets a single caller-composed announcement (e.g. handleInsertMember's "<member> added
   // to <column> filter.") pre-empt the generic per-command-type text the lastCommandType
@@ -163,7 +164,7 @@ export function AppShell() {
   const explorerIndex = useMemo(() => (metadata.data ? buildExplorerIndex(metadata.data) : null), [metadata.data])
   const authorization = explorerIndex?.authorization ?? EMPTY_AUTHORIZATION
   const history = useAnalysisHistory(selectedId, authorization)
-  const query = useAnalysisQuery(history.definition)
+  const query = useAnalysisQuery(history.definition, undefined, autoRun)
 
   useEffect(() => {
     if (metadata.status === "loading") announce("Loading metadata…")
@@ -428,6 +429,10 @@ export function AppShell() {
         >
           Run Query
         </button>
+        <label className="app-shell__auto-run-toggle">
+          <input type="checkbox" checked={autoRun} onChange={(event) => setAutoRun(event.target.checked)} />
+          Auto-run
+        </label>
         <button type="button" onClick={handleSave} disabled={!selectedId || isEmptyDefinition || saveBusy}>
           {saveBusy ? "Saving…" : savedAnalysis ? `Save “${savedAnalysis.name}”` : "Save"}
         </button>
@@ -504,6 +509,7 @@ export function AppShell() {
             onCancelReplace={handleCancelReplace}
             onInvalidDrop={handleInvalidDrop}
             onEditFilter={handleEditFilter}
+            onAddMember={handleInsertMember}
           />
           <CrosstabPanel
             hasModel={selectedId !== null}

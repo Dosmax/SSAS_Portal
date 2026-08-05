@@ -102,7 +102,13 @@ export interface AnalysisDefinition {
   readonly drill: DrillState
 }
 
-const EMPTY_DRILL: DrillState = { collapsedRowKeys: [], collapsedColumnKeys: [] }
+// Drill state is client-only rendering/collapse state, deliberately not part of the
+// server's AnalysisDefinition contract (src/Domain/Query/AnalysisDefinition.cs has no
+// Drill field) -- see QueryResult.cs's doc comment on why. A saved-then-reopened
+// definition's JSON therefore never contains `drill`; exported so historyStore.ts's
+// "load" action can backfill it, rather than trusting a fetched definition to already
+// have every client-only field a freshly-created one does.
+export const EMPTY_DRILL: DrillState = { collapsedRowKeys: [], collapsedColumnKeys: [] }
 
 export function createEmptyDefinition(modelId: string | null): AnalysisDefinition {
   return {

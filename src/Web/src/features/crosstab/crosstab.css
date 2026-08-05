@@ -48,6 +48,9 @@
   font-weight: 400;
   text-align: left;
   background: var(--bg, #ffffff);
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The corner cell (row-header column headers) must stay above both the sticky header
@@ -56,6 +59,9 @@
   position: sticky;
   left: 0;
   z-index: 3;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .crosstab-grid__column-header,
@@ -63,8 +69,37 @@
   text-align: left;
 }
 
+.crosstab-grid__measure-header {
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .crosstab-grid__cell {
   text-align: left;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Column-resize handle (docs/ux/INTERACTIONS.md "Crosstab"): a thin
+   draggable strip at a header cell's right edge, also focusable/keyboard-operable
+   (ArrowLeft/ArrowRight) per the ARIA "separator" resize-handle pattern. */
+.crosstab-grid__resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.crosstab-grid__resize-handle:hover,
+.crosstab-grid__resize-handle:focus-visible {
+  background: var(--primary, #2563eb);
+  opacity: 0.5;
+  outline: none;
 }
 
 .crosstab-grid__cell--numeric {

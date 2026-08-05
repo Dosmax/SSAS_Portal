@@ -28,7 +28,7 @@
 // SsasStudio.Domain.Query.AxisMember's doc comment); collapsing a subtotal at boundary N
 // hides every member whose own boundary is greater than N and whose first N values match.
 
-import { useMemo } from "react"
+import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { AxisMember, CellValue, QueryResult } from "../../api/types"
 import type { DrillState, SortableAxis } from "../../state/analysisState"
 import { useWindowedList } from "../explorer/useWindowedList"
@@ -36,7 +36,80 @@ import "./crosstab.css"
 
 const ROW_HEIGHT = 32
 const ROW_HEADER_COLUMN_WIDTH = 160
+const MIN_COLUMN_WIDTH = 60
+const RESIZE_KEYBOARD_STEP = 16
 const DRILL_KEY_SEPARATOR = "\u0001"
+
+// A pointer-drag or ArrowLeft/ArrowRight-on-focus column-resize handle, placed at the
+// right edge of a header cell. Column widths are purely client-side rendering state (not
+// part of AnalysisDefinition/the server contract), same reasoning as DrillState -- see
+// this file's own header comment and state/analysisState.ts's DrillState doc comment.
+// The ARIA "separator" resize-handle pattern (APG "Resizable Split View") gives the drag
+// gesture its keyboard equivalent, per .claude/rules/frontend.md "Every drag action
+// requires a keyboard-accessible equivalent."
+function ColumnResizeHandle(props: { readonly currentWidth?: number; readonly onResize: (nextWidth: number) => void; readonly label: string }) {
+  const { currentWidth, onResize, label } = props
+  const handleRef = useRef<HTMLSpanElement | null>(null)
+
+  // Measures the handle's own parent cell rather than trusting a caller-tracked width
+  // number, so the very first resize of an auto-sized (never-yet-resized) data/measure
+  // column starts from its true rendered width instead of jumping to an arbitrary
+  // fallback.
+  const measureParentWidth = (handle: HTMLElement) => handle.parentElement?.getBoundingClientRect().width ?? MIN_COLUMN_WIDTH
+
+  // aria-valuenow must always be present on a focusable separator (WAI-ARIA required-attr
+  // rule); an auto-sized (never-resized) column has no `currentWidth` state yet, so fall
+  // back to measuring the real rendered width once mounted.
+  const [measuredWidth, setMeasuredWidth] = useState(0)
+  useLayoutEffect(() => {
+    if (currentWidth === undefined && handleRef.current) setMeasuredWidth(measureParentWidth(handleRef.current))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentWidth])
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLSpanElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const startX = event.clientX
+    const startWidth = measureParentWidth(event.currentTarget)
+    const handleMove = (moveEvent: PointerEvent) => {
+      onResize(Math.max(MIN_COLUMN_WIDTH, startWidth + (moveEvent.clientX - startX)))
+    }
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove)
+      window.removeEventListener("pointerup", handleUp)
+    }
+    window.addEventListener("pointermove", handleMove)
+    window.addEventListener("pointerup", handleUp)
+  }
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLSpanElement>) => {
+    const current = measureParentWidth(event.currentTarget)
+    if (event.key === "ArrowLeft") {
+      event.preventDefault()
+      onResize(Math.max(MIN_COLUMN_WIDTH, current - RESIZE_KEYBOARD_STEP))
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault()
+      onResize(current + RESIZE_KEYBOARD_STEP)
+    }
+  }
+
+  return (
+    <span
+      ref={handleRef}
+      className="crosstab-grid__resize-handle"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={`Resize ${label} column`}
+      aria-valuenow={Math.round(currentWidth ?? measuredWidth)}
+      aria-valuemin={MIN_COLUMN_WIDTH}
+      tabIndex={0}
+      onPointerDown={handlePointerDown}
+      onKeyDown={handleKeyDown}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+    />
+  )
+}
 
 export interface CrosstabGridProps {
   readonly result: QueryResult
@@ -89,6 +162,34 @@ export function CrosstabGrid(props: CrosstabGridProps) {
   const rowFieldCount = Math.max(1, result.rowFields.length)
   const measureCount = Math.max(1, result.measures.length)
   const columnHeaderRowCount = result.columnFields.length + 1
+
+  // Sparse: only fields/columns the user has actually dragged/keyboard-resized get an
+  // entry; everything else falls back to ROW_HEADER_COLUMN_WIDTH (row fields) or the
+  // browser's own content-based auto width (data/measure columns, key
+  // "<originalColumnIndex>-<measureIndex>", matching the <td> key below).
+  const [rowHeaderWidths, setRowHeaderWidths] = useState<Record<number, number>>({})
+  const [columnWidths, setColumnWidths] = useState<Record<string, number>>({})
+
+  const rowHeaderWidthFor = (fieldIndex: number) => rowHeaderWidths[fieldIndex] ?? ROW_HEADER_COLUMN_WIDTH
+  const setRowHeaderWidth = (fieldIndex: number, width: number) =>
+    setRowHeaderWidths((prev) => ({ ...prev, [fieldIndex]: width }))
+  const setColumnWidth = (key: string, width: number) => setColumnWidths((prev) => ({ ...prev, [key]: width }))
+
+  // Cumulative left offsets for the sticky row-header columns, derived from each field's
+  // own (possibly resized) width rather than a fixed multiple of ROW_HEADER_COLUMN_WIDTH --
+  // this is what keeps the sticky `left` offsets matching each column's real rendered
+  // width after a resize (the same class of bug fixed for the un-resized default widths).
+  const rowHeaderLefts = useMemo(() => {
+    const lefts: number[] = []
+    let acc = 0
+    for (let fieldIndex = 0; fieldIndex < rowFieldCount; fieldIndex += 1) {
+      lefts.push(acc)
+      acc += rowHeaderWidthFor(fieldIndex)
+    }
+    return lefts
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rowFieldCount, rowHeaderWidths])
+  const totalRowHeaderWidth = rowHeaderLefts.length > 0 ? rowHeaderLefts[rowHeaderLefts.length - 1] + rowHeaderWidthFor(rowFieldCount - 1) : 0
 
   const collapsedRowKeys = useMemo(() => new Set(drill.collapsedRowKeys), [drill.collapsedRowKeys])
   const collapsedColumnKeys = useMemo(() => new Set(drill.collapsedColumnKeys), [drill.collapsedColumnKeys])
@@ -148,7 +249,7 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                 scope="col"
                 colSpan={rowFieldCount}
                 className="crosstab-grid__corner"
-                style={{ top: fieldIndex * ROW_HEIGHT, left: 0 }}
+                style={{ top: fieldIndex * ROW_HEIGHT, left: 0, width: totalRowHeaderWidth }}
                 aria-hidden={fieldIndex !== 0}
               >
                 {fieldIndex === 0 ? field.caption : ""}
@@ -183,27 +284,47 @@ export function CrosstabGrid(props: CrosstabGridProps) {
             </tr>
           ))}
           <tr style={{ height: ROW_HEIGHT }}>
-            <th
-              scope="col"
-              colSpan={rowFieldCount}
-              className="crosstab-grid__corner"
-              style={{ top: result.columnFields.length * ROW_HEIGHT, left: 0 }}
-              aria-hidden={result.columnFields.length !== 0}
-            >
-              {result.columnFields.length === 0 ? "Total" : ""}
-            </th>
+            {Array.from({ length: rowFieldCount }).map((_, fieldIndex) => {
+              const label = result.rowFields[fieldIndex]?.caption ?? "Total"
+              const width = rowHeaderWidthFor(fieldIndex)
+              return (
+                <th
+                  key={fieldIndex}
+                  scope="col"
+                  className="crosstab-grid__corner"
+                  style={{
+                    top: result.columnFields.length * ROW_HEIGHT,
+                    left: rowHeaderLefts[fieldIndex],
+                    width,
+                    minWidth: width,
+                    maxWidth: width,
+                  }}
+                  title={label}
+                  aria-label={label}
+                >
+                  {label}
+                  <ColumnResizeHandle currentWidth={width} onResize={(next) => setRowHeaderWidth(fieldIndex, next)} label={label} />
+                </th>
+              )
+            })}
             {displayColumns.flatMap((_member, columnIndex) =>
               (result.measures.length > 0 ? result.measures : [{ objectId: "measure", caption: "Value", dataType: "string", formatString: null }]).map(
-                (measure) => (
-                  <th
-                    key={columnIndex + "-" + measure.objectId}
-                    scope="col"
-                    className="crosstab-grid__measure-header"
-                    style={{ top: result.columnFields.length * ROW_HEIGHT }}
-                  >
-                    {measure.caption}
-                  </th>
-                ),
+                (measure, measureIndex) => {
+                  const widthKey = columnIndex + "-" + measureIndex
+                  const width = columnWidths[widthKey]
+                  return (
+                    <th
+                      key={columnIndex + "-" + measure.objectId}
+                      scope="col"
+                      className="crosstab-grid__measure-header"
+                      style={{ top: result.columnFields.length * ROW_HEIGHT, width, minWidth: width, maxWidth: width }}
+                      aria-label={measure.caption}
+                    >
+                      {measure.caption}
+                      <ColumnResizeHandle currentWidth={width} onResize={(next) => setColumnWidth(widthKey, next)} label={measure.caption} />
+                    </th>
+                  )
+                },
               ),
             )}
           </tr>
@@ -223,12 +344,20 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                   const showToggle = rowMember.isSubtotal && !rowMember.isGrandTotal && fieldIndex === boundary - 1
                   const key = collapseKeyFor(rowMember)
                   const collapsed = collapsedRowKeys.has(key)
+                  const fieldWidth = rowHeaderWidthFor(fieldIndex)
                   return (
                     <th
                       key={fieldIndex}
                       scope="row"
                       className={cellClassNames("crosstab-grid__row-header", rowMember.isSubtotal, rowMember.isGrandTotal)}
-                      style={{ left: fieldIndex * ROW_HEADER_COLUMN_WIDTH, paddingLeft: 8 + fieldIndex * 14 }}
+                      style={{
+                        left: rowHeaderLefts[fieldIndex],
+                        paddingLeft: 8 + fieldIndex * 14,
+                        width: fieldWidth,
+                        minWidth: fieldWidth,
+                        maxWidth: fieldWidth,
+                      }}
+                      title={rowHeaderLabel(rowMember, fieldIndex)}
                     >
                       {showToggle && (
                         <button
@@ -244,17 +373,21 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                     </th>
                   )
                 })}
-                {displayColumnOriginalIndices.flatMap((originalColumnIndex) => {
+                {displayColumnOriginalIndices.flatMap((originalColumnIndex, columnPosition) => {
                   const columnCells: CellValue[] = result.cells[originalRowIndex]?.[originalColumnIndex] ?? []
-                  return columnCells.map((cell, measureIndex) => (
-                    <td
-                      key={originalColumnIndex + "-" + measureIndex}
-                      className={cellDataClassNames(cell, result.measures[measureIndex]?.dataType)}
-                      title={String(cell.raw ?? "")}
-                    >
-                      {cell.isBlank ? "" : cell.display}
-                    </td>
-                  ))
+                  return columnCells.map((cell, measureIndex) => {
+                    const width = columnWidths[columnPosition + "-" + measureIndex]
+                    return (
+                      <td
+                        key={originalColumnIndex + "-" + measureIndex}
+                        className={cellDataClassNames(cell, result.measures[measureIndex]?.dataType)}
+                        title={String(cell.raw ?? "")}
+                        style={width !== undefined ? { width, minWidth: width, maxWidth: width } : undefined}
+                      >
+                        {cell.isBlank ? "" : cell.display}
+                      </td>
+                    )
+                  })
                 })}
               </tr>
             )
