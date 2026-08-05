@@ -10,6 +10,14 @@
   overflow: auto;
   border: 1px solid var(--border, #d0d0d5);
   border-radius: 4px;
+  /* Classic (non-overlay) scrollbars -- the Windows default, e.g. Edge -- otherwise
+     render on top of the last column/row instead of reserving their own space, covering
+     the last column's resize handle (and clipping content) whenever the grid actually
+     overflows both ways. Overlay-scrollbar environments (this repo's own Linux/Playwright
+     testing setup included) never show this, since their scrollbars don't take up layout
+     space to begin with -- that mismatch is why this only reproduced on a real Windows
+     browser, never in an automated check here. */
+  scrollbar-gutter: stable;
 }
 
 .crosstab-grid {
