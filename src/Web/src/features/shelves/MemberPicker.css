@@ -14,7 +14,7 @@
 
 .member-picker {
   background: var(--bg, #ffffff);
-  border: 1px solid var(--border, #d0d0d5);
+  border: 1px solid var(--border, #d1d5db);
   border-radius: 6px;
   padding: 16px;
   width: min(420px, 90vw);
@@ -35,8 +35,12 @@
 .member-picker__list {
   overflow-y: auto;
   flex: 1;
-  min-height: 100px;
-  border: 1px solid var(--border, #d0d0d5);
+  /* UI review finding: 100px left a disproportionately large blank rectangle below a
+     short list (e.g. a 2-value field like Gender). ~2 item-rows is enough to signal
+     "this is a scrollable list area" without looking broken/empty for short lists; flex:1
+     still lets it grow to fill available dialog height for long lists. */
+  min-height: 56px;
+  border: 1px solid var(--border, #d1d5db);
   border-radius: 4px;
   padding: 4px 8px;
 }

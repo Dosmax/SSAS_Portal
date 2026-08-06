@@ -55,8 +55,11 @@ h3 {
    dialog confirm/cancel, etc). Icon-only buttons (action-menu trigger/items, shelf-chip
    remove, crosstab drill-toggle, model-explorer member-toggle) already carry their own
    class-based style with higher CSS specificity than this bare-element rule, so they are
-   unaffected and keep their minimal look. No separate secondary/danger variant exists yet
-   -- every button (including Cancel/Delete) gets the same primary fill for now. */
+   unaffected and keep their minimal look. `.button--secondary`/`.button--danger` below
+   are opt-in variants (UI review finding: four equal-weight primary buttons per row in
+   the Open-analysis dialog made the destructive action visually indistinguishable from
+   safe ones) -- apply them only where an action genuinely isn't the primary one for that
+   row/dialog; a bare <button> still defaults to this primary fill. */
 button {
   font: inherit;
   padding: 8px 16px;
@@ -83,6 +86,28 @@ button:focus-visible {
 button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.button--secondary {
+  background: var(--bg, #ffffff);
+  border-color: var(--border, #d1d5db);
+  color: var(--title-dark, #374151);
+}
+
+.button--secondary:hover:not(:disabled) {
+  background: var(--panel-bg, #f7f8fa);
+  border-color: var(--border, #d1d5db);
+}
+
+.button--danger {
+  background: var(--bg, #ffffff);
+  border-color: var(--red-border, #fca5a5);
+  color: var(--red, #dc2626);
+}
+
+.button--danger:hover:not(:disabled) {
+  background: var(--red-bg, #fef2f2);
+  border-color: var(--red, #dc2626);
 }
 
 input[type="text"],

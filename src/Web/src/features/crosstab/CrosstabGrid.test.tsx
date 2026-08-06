@@ -92,7 +92,7 @@ describe("CrosstabGrid", () => {
     const cols = container.querySelectorAll("colgroup col")
     // 2 row-header fields + 2 measures (1 display column x 2 measures) = 4.
     expect(cols).toHaveLength(4)
-    // Row-header <col>s default to ROW_HEADER_COLUMN_WIDTH (160); every <col> must have a
+    // Row-header <col>s default to ROW_HEADER_COLUMN_WIDTH (190); every <col> must have a
     // real positive width -- a zero/undefined width here is exactly the class of bug that
     // let a column collapse to nothing during the reported horizontal-scroll breakage.
     for (const col of cols) {
@@ -100,13 +100,13 @@ describe("CrosstabGrid", () => {
       expect(width).not.toBe("")
       expect(Number.parseInt(width, 10)).toBeGreaterThan(0)
     }
-    expect((cols[0] as HTMLElement).style.width).toBe("160px")
-    expect((cols[1] as HTMLElement).style.width).toBe("160px")
+    expect((cols[0] as HTMLElement).style.width).toBe("190px")
+    expect((cols[1] as HTMLElement).style.width).toBe("190px")
     // Un-resized measure columns get the deterministic MEASURE_COLUMN_DEFAULT_WIDTH
-    // (140px), never an unset/auto width -- table-layout: fixed requires every column to
+    // (170px), never an unset/auto width -- table-layout: fixed requires every column to
     // have a real width up front, not just the ones the user happened to resize.
-    expect((cols[2] as HTMLElement).style.width).toBe("140px")
-    expect((cols[3] as HTMLElement).style.width).toBe("140px")
+    expect((cols[2] as HTMLElement).style.width).toBe("170px")
+    expect((cols[3] as HTMLElement).style.width).toBe("170px")
   })
 
   it("keeps the <colgroup> in sync after a row-header column is resized (single source of truth for header/body/col widths)", () => {
@@ -216,6 +216,15 @@ describe("CrosstabGrid", () => {
 
     const grandTotalColumnHeader = screen.getByRole("columnheader", { name: "Grand Total" })
     expect(grandTotalColumnHeader).toHaveClass("crosstab-grid__column-header--grand-total")
+
+    // UI review finding: the value <td> cells themselves must carry the matching
+    // modifier class too, not just the row/column header labels -- a Grand Total number
+    // previously looked identical to any ordinary data cell.
+    expect(screen.getByText("100")).not.toHaveClass("crosstab-grid__cell--subtotal", "crosstab-grid__cell--grand-total")
+    expect(screen.getByText("10")).toHaveClass("crosstab-grid__cell--grand-total") // detail row x grand-total column
+    expect(screen.getByText("50")).toHaveClass("crosstab-grid__cell--subtotal") // subtotal row x detail column
+    expect(screen.getByText("150")).toHaveClass("crosstab-grid__cell--grand-total") // grand-total row x detail column
+    expect(screen.getByText("15")).toHaveClass("crosstab-grid__cell--grand-total") // grand-total row x grand-total column
   })
 
   it("renders blank cells as empty, not the literal display text, when cell.isBlank is true", () => {

@@ -38,7 +38,7 @@ function sampleMetadata(): ModelMetadata {
       {
         name: "Sales",
         isVisible: true,
-        columns: [],
+        columns: [{ name: "SalesRegion", dataType: "String", isVisible: true }],
         measures: [
           { name: "Amount", isVisible: true },
           { name: "InternalCost", isVisible: false },
@@ -91,6 +91,36 @@ describe("searchExplorerIndex", () => {
   it("returns the full index unchanged for an empty query", () => {
     const index = buildExplorerIndex(sampleMetadata())
     expect(searchExplorerIndex(index, "  ")).toEqual(index)
+  })
+
+  // UX review finding: a table-name match previously dumped every child unfiltered
+  // (e.g. searching "sales" against a table literally named "Sales" returned all of that
+  // table's columns/measures regardless of whether their own captions matched), diluting
+  // results in tables with many fields. When at least one field ALSO matches, narrow to
+  // those, same as a table whose name doesn't match at all.
+  it("narrows a table-name match to fields that also match, when at least one field matches too", () => {
+    const index = buildExplorerIndex(sampleMetadata())
+    const filtered = searchExplorerIndex(index, "sales")
+
+    const salesTable = filtered.tables.find((t) => t.caption === "Sales")
+    expect(salesTable?.columns.map((c) => c.caption)).toEqual(["SalesRegion"])
+    // "Amount" doesn't contain "sales" -- must be excluded now that Sales has a genuine
+    // field match (SalesRegion) to narrow to, not dumped alongside it.
+    expect(salesTable?.measures).toEqual([])
+  })
+
+  // The opposite case: the table name is the SOLE match (no field matches at all) --
+  // falls back to every child so the table stays browsable instead of vanishing from the
+  // results (which .filter((table) => table !== null) would otherwise do once fields were
+  // narrowed down to zero).
+  it("falls back to every child when the table name is the only match (no field also matches)", () => {
+    const index = buildExplorerIndex(sampleMetadata())
+    const filtered = searchExplorerIndex(index, "date")
+
+    const dateTable = filtered.tables.find((t) => t.caption === "Date")
+    expect(dateTable).toBeDefined()
+    expect(dateTable?.columns.map((c) => c.caption)).toEqual(["CalendarYear", "FiscalYear"])
+    expect(dateTable?.hierarchies.map((h) => h.caption)).toEqual(["Calendar", "Fiscal"])
   })
 })
 

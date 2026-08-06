@@ -329,6 +329,39 @@ gate can be considered closed.
   covers). No performance regressions or gaps found. Backend concurrent-load testing
   remains open backlog work if picked up later.
   Verified: type-check/lint clean, frontend tests 210/210 (209 pre-existing + 1 new).
+- **UX/UI review pass** (user-requested, not tied to a numbered task): added two new
+  project agent definitions, `.claude/agents/ux-reviewer.md` and `.claude/agents/
+  ui-reviewer.md` (read-only, recommendation-only, matching the existing architect/
+  security-reviewer pattern), then ran both against the real running app (Playwright, ad
+  hoc) to get concrete, screenshot-grounded findings. Implemented the findings both
+  agents' own scoping flagged as in-scope (declined the two they themselves flagged as
+  needing a separate, larger decision: saved-analysis list search/pagination, and a
+  full secondary/danger button system across every dialog/toolbar). Fixes: Export
+  toolbar button now has a visible text label, not just an icon (was `ActionMenu`'s
+  icon-only trigger reused at toolbar level); Grand Total/subtotal rows, columns, AND
+  value cells now actually render their shaded background (same CSS-specificity-loses-
+  the-cascade bug class as this session's earlier sticky-corner fix — the modifier
+  classes were losing to a more specific generic rule and had been silently no-op-ing);
+  Model Explorer search narrows a table-name match to fields that also match instead of
+  dumping every child unfiltered (falls back to all children only when the table name is
+  the sole match); Properties panel gained a visible "Properties" heading and its
+  collapse toggle now shows text in both states ("Hide ▸"/"◂ Show"), matching the
+  shelves toggle's own convention; default crosstab column widths raised (160→190 row-
+  header, 140→170 measure) to fit typical captions before resize is needed; Model
+  Explorer leaf captions now ellipsis-truncate instead of wrapping to 2 lines (uneven row
+  heights); Open-analysis dialog's Rename/Duplicate/Delete buttons now use new global
+  `.button--secondary`/`.button--danger` classes (index.css) instead of looking
+  identical to the primary "Open" action; Sort/Top-Bottom-N submit buttons no longer
+  stretch full-width; Properties panel sections gained dividers; MemberPicker's list
+  min-height reduced so a short list (e.g. Gender: M/F) doesn't leave a large blank
+  rectangle; cleaned up several CSS `var(--x, <fallback>)` values whose fallback didn't
+  match the real token in `:root` (dead code today since `:root` always defines them, but
+  misleading to a future edit). One UX-reviewer finding (member-row indentation) was
+  checked against real computed styles and found already correct (36px vs 20px padding-
+  left) — not applied, since the agent's screenshot-based read didn't hold up under direct
+  measurement. Verified: type-check/lint clean, frontend tests 212/212 (210 pre-existing +
+  2 new: search narrowing/fallback, subtotal/grand-total cell shading), real-browser
+  spot check of every fix together.
 - `TASK-0017` (hierarchy/level browsing and "Run Query" button): Users can now browse SSAS
   Tabular natural/user hierarchies and their levels in the Model Explorer tree (Table >
   Hierarchy > Level, a new tree depth added to existing Table > Column/Measure structure);

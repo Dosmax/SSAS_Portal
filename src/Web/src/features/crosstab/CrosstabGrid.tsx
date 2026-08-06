@@ -35,7 +35,12 @@ import { useWindowedList } from "../explorer/useWindowedList"
 import "./crosstab.css"
 
 const ROW_HEIGHT = 32
-const ROW_HEADER_COLUMN_WIDTH = 160
+// UI review finding: these defaults truncated nearly every realistic caption in the
+// Adventure Works sample model ("Internet Total Sales" -> "Internet Total S...",
+// "Product Category Name" -> "Product Category ...") before the user ever touched a
+// resize handle, making similarly-prefixed columns indistinguishable at a glance. Both
+// still just defaults -- ColumnResizeHandle lets the user resize either narrower or wider.
+const ROW_HEADER_COLUMN_WIDTH = 190
 // Root cause of the horizontal-scroll column-overlap bug: with the default
 // `table-layout: auto`, a <th>/<td>'s width/min-width/max-width are only HINTS to the
 // browser's column-sizing algorithm, not hard constraints -- when the table's own
@@ -47,8 +52,9 @@ const ROW_HEADER_COLUMN_WIDTH = 160
 // only shows up once there's enough columns to actually need horizontal scroll. Every
 // data/measure column (not just row-header ones) now needs its own deterministic width
 // up front, via <colgroup>, for `table-layout: fixed` (below) to make column widths
-// authoritative and immune to this class of drift.
-const MEASURE_COLUMN_DEFAULT_WIDTH = 140
+// authoritative and immune to this class of drift. 170 (raised from 140, UI review
+// finding above) fits a typical measure caption without truncation.
+const MEASURE_COLUMN_DEFAULT_WIDTH = 170
 const MIN_COLUMN_WIDTH = 60
 const RESIZE_KEYBOARD_STEP = 16
 const DRILL_KEY_SEPARATOR = "\u0001"
@@ -411,12 +417,20 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                 })}
                 {displayColumnOriginalIndices.flatMap((originalColumnIndex, columnPosition) => {
                   const columnCells: CellValue[] = result.cells[originalRowIndex]?.[originalColumnIndex] ?? []
+                  const columnMember = displayColumns[columnPosition]
+                  // A cell shades as subtotal/grand-total if EITHER its row or its column
+                  // is one -- matching the row-header/column-header emphasis so the
+                  // $ value itself is visually tied to the "Total"/"Grand Total" label it
+                  // sits under or beside, not just the label alone (UI review finding: a
+                  // grand-total value previously looked identical to any other cell).
+                  const isSubtotal = rowMember.isSubtotal || columnMember.isSubtotal
+                  const isGrandTotal = rowMember.isGrandTotal || columnMember.isGrandTotal
                   return columnCells.map((cell, measureIndex) => {
                     const width = columnWidths[columnPosition + "-" + measureIndex]
                     return (
                       <td
                         key={originalColumnIndex + "-" + measureIndex}
-                        className={cellDataClassNames(cell, result.measures[measureIndex]?.dataType)}
+                        className={cellDataClassNames(cell, result.measures[measureIndex]?.dataType, isSubtotal, isGrandTotal)}
                         title={String(cell.raw ?? "")}
                         style={width !== undefined ? { width, minWidth: width, maxWidth: width } : undefined}
                       >
@@ -447,9 +461,14 @@ function cellClassNames(base: string, isSubtotal: boolean, isGrandTotal: boolean
   return [base, isGrandTotal ? base + "--grand-total" : isSubtotal ? base + "--subtotal" : ""].filter(Boolean).join(" ")
 }
 
-function cellDataClassNames(cell: CellValue, dataType: string | undefined): string {
+function cellDataClassNames(cell: CellValue, dataType: string | undefined, isSubtotal: boolean, isGrandTotal: boolean): string {
   const numeric = dataType === "int64" || dataType === "double" || dataType === "decimal"
-  return ["crosstab-grid__cell", numeric ? "crosstab-grid__cell--numeric" : "", cell.isBlank ? "crosstab-grid__cell--blank" : ""]
+  return [
+    "crosstab-grid__cell",
+    numeric ? "crosstab-grid__cell--numeric" : "",
+    cell.isBlank ? "crosstab-grid__cell--blank" : "",
+    isGrandTotal ? "crosstab-grid__cell--grand-total" : isSubtotal ? "crosstab-grid__cell--subtotal" : "",
+  ]
     .filter(Boolean)
     .join(" ")
 }

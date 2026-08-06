@@ -15,7 +15,7 @@
 
 .name-prompt-dialog {
   background: var(--bg, #ffffff);
-  border: 1px solid var(--border, #d0d0d5);
+  border: 1px solid var(--border, #d1d5db);
   border-radius: 6px;
   padding: 16px;
   width: min(360px, 90vw);
@@ -37,12 +37,12 @@
 }
 
 .name-prompt-dialog__error {
-  color: var(--error, #b3261e);
+  color: var(--error, #dc2626);
 }
 
 .open-analysis-dialog {
   background: var(--bg, #ffffff);
-  border: 1px solid var(--border, #d0d0d5);
+  border: 1px solid var(--border, #d1d5db);
   border-radius: 6px;
   padding: 16px;
   width: min(560px, 90vw);
@@ -56,7 +56,7 @@
   overflow-y: auto;
   flex: 1;
   min-height: 100px;
-  border: 1px solid var(--border, #d0d0d5);
+  border: 1px solid var(--border, #d1d5db);
   border-radius: 4px;
   padding: 4px;
 }
@@ -80,7 +80,7 @@
 
 .open-analysis-dialog__row-meta {
   font-size: 0.85em;
-  color: var(--muted, #5a5a63);
+  color: var(--muted, #666666);
 }
 
 .open-analysis-dialog__row-actions {
@@ -90,7 +90,7 @@
 }
 
 .open-analysis-dialog__error {
-  color: var(--error, #b3261e);
+  color: var(--error, #dc2626);
 }
 
 .open-analysis-dialog__actions {

@@ -15,9 +15,14 @@ export interface ActionMenuItem {
 export interface ActionMenuProps {
   readonly label: string
   readonly items: readonly ActionMenuItem[]
+  // Visible trigger text (e.g. "Export"). Defaults to the icon-only "..." trigger used
+  // for per-row/per-chip contextual menus -- UX review finding: a toolbar-level command
+  // (unlike a per-row menu) needs a visible label, not just the icon + aria-label, since
+  // every other toolbar control (Undo, Save, Open, ...) has visible text.
+  readonly triggerLabel?: string
 }
 
-export function ActionMenu({ label, items }: ActionMenuProps) {
+export function ActionMenu({ label, items, triggerLabel }: ActionMenuProps) {
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
@@ -63,11 +68,17 @@ export function ActionMenu({ label, items }: ActionMenuProps) {
         ref={triggerRef}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={label}
-        className="action-menu__trigger"
+        aria-label={triggerLabel ? undefined : label}
+        className={triggerLabel ? "action-menu__trigger action-menu__trigger--labeled" : "action-menu__trigger"}
         onClick={() => setOpen((value) => !value)}
       >
-        <span aria-hidden="true">⋮</span>
+        {triggerLabel ? (
+          <>
+            {triggerLabel} <span aria-hidden="true">▾</span>
+          </>
+        ) : (
+          <span aria-hidden="true">⋮</span>
+        )}
       </button>
       {open && (
         <ul role="menu" aria-label={label} className="action-menu__list">

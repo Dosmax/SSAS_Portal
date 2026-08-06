@@ -241,12 +241,13 @@ export function OpenAnalysisDialog(props: OpenAnalysisDialogProps) {
                     <span role="alert">Delete "{item.name}"?</span>
                     <button
                       type="button"
+                      className="button--danger"
                       onClick={() => handleConfirmDelete(item.id, item.eTag)}
                       disabled={isRowBusy}
                     >
                       {isRowBusy && busyAction === "deleting" ? "Deleting…" : "Yes, delete"}
                     </button>
-                    <button type="button" onClick={() => setConfirmDeleteId(null)} disabled={isRowBusy}>
+                    <button type="button" className="button--secondary" onClick={() => setConfirmDeleteId(null)} disabled={isRowBusy}>
                       Cancel
                     </button>
                   </div>
@@ -255,13 +256,13 @@ export function OpenAnalysisDialog(props: OpenAnalysisDialogProps) {
                     <button type="button" onClick={() => handleOpenRow(item.id)} disabled={busyRowId !== null}>
                       {isRowBusy && busyAction === "opening" ? "Opening…" : "Open"}
                     </button>
-                    <button type="button" onClick={() => setRenamePromptId(item.id)} disabled={busyRowId !== null}>
+                    <button type="button" className="button--secondary" onClick={() => setRenamePromptId(item.id)} disabled={busyRowId !== null}>
                       Rename
                     </button>
-                    <button type="button" onClick={() => setDuplicatePromptId(item.id)} disabled={busyRowId !== null}>
+                    <button type="button" className="button--secondary" onClick={() => setDuplicatePromptId(item.id)} disabled={busyRowId !== null}>
                       Duplicate
                     </button>
-                    <button type="button" onClick={() => setConfirmDeleteId(item.id)} disabled={busyRowId !== null}>
+                    <button type="button" className="button--danger" onClick={() => setConfirmDeleteId(item.id)} disabled={busyRowId !== null}>
                       Delete
                     </button>
                   </div>

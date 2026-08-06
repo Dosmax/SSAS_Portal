@@ -160,23 +160,32 @@ export function searchExplorerIndex(index: ExplorerIndex, query: string): Explor
   const tables = index.tables
     .map((table) => {
       const tableMatches = table.caption.toLowerCase().includes(trimmed)
-      const columns = tableMatches ? table.columns : table.columns.filter((c) => c.caption.toLowerCase().includes(trimmed))
-      const measures = tableMatches
-        ? table.measures
-        : table.measures.filter((m) => m.caption.toLowerCase().includes(trimmed))
-      const hierarchies = tableMatches
-        ? table.hierarchies
-        : table.hierarchies
-            .map((hierarchy) => {
-              const hierarchyMatches = hierarchy.caption.toLowerCase().includes(trimmed)
-              const levels = hierarchyMatches
-                ? hierarchy.levels
-                : hierarchy.levels.filter((l) => l.caption.toLowerCase().includes(trimmed))
-              if (levels.length === 0) return null
-              return { ...hierarchy, levels }
-            })
-            .filter((hierarchy): hierarchy is ExplorerHierarchyNode => hierarchy !== null)
-      if (columns.length === 0 && measures.length === 0 && hierarchies.length === 0) return null
+      const filteredColumns = table.columns.filter((c) => c.caption.toLowerCase().includes(trimmed))
+      const filteredMeasures = table.measures.filter((m) => m.caption.toLowerCase().includes(trimmed))
+      const filteredHierarchies = table.hierarchies
+        .map((hierarchy) => {
+          const hierarchyMatches = hierarchy.caption.toLowerCase().includes(trimmed)
+          const levels = hierarchyMatches
+            ? hierarchy.levels
+            : hierarchy.levels.filter((l) => l.caption.toLowerCase().includes(trimmed))
+          if (levels.length === 0) return null
+          return { ...hierarchy, levels }
+        })
+        .filter((hierarchy): hierarchy is ExplorerHierarchyNode => hierarchy !== null)
+
+      const hasFieldMatch = filteredColumns.length > 0 || filteredMeasures.length > 0 || filteredHierarchies.length > 0
+
+      // A table-name match keeps its children filtered to the same query whenever any
+      // field also matches -- searching "sales" for the "Internet Sales" table should
+      // narrow to fields that mention "sales", not dump all ~40 unrelated columns/
+      // measures just because the table itself happens to match too. Only fall back to
+      // every child when the table name is the SOLE match (no field matches at all), so
+      // a pure table-name search still lets the user browse into that table instead of
+      // it vanishing from the results entirely.
+      if (!tableMatches && !hasFieldMatch) return null
+      const columns = tableMatches && !hasFieldMatch ? table.columns : filteredColumns
+      const measures = tableMatches && !hasFieldMatch ? table.measures : filteredMeasures
+      const hierarchies = tableMatches && !hasFieldMatch ? table.hierarchies : filteredHierarchies
       return { ...table, columns, measures, hierarchies }
     })
     .filter((table): table is ExplorerTableNode => table !== null)

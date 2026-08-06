@@ -462,6 +462,7 @@ export function AppShell() {
           ) : (
             <ActionMenu
               label="Export"
+              triggerLabel="Export"
               items={[
                 {
                   key: "csv",
@@ -542,15 +543,18 @@ export function AppShell() {
           className={"app-shell__properties" + (propertiesCollapsed ? " app-shell__properties--collapsed" : "")}
           aria-label="Properties"
         >
-          <button
-            type="button"
-            className="app-shell__panel-toggle-button"
-            onClick={() => setPropertiesCollapsed((collapsed) => !collapsed)}
-            aria-expanded={!propertiesCollapsed}
-            aria-label={propertiesCollapsed ? "Show Properties panel" : "Hide Properties panel"}
-          >
-            {propertiesCollapsed ? "◂" : "Hide ▸"}
-          </button>
+          <div className="app-shell__properties-header">
+            {!propertiesCollapsed && <h2>Properties</h2>}
+            <button
+              type="button"
+              className="app-shell__panel-toggle-button"
+              onClick={() => setPropertiesCollapsed((collapsed) => !collapsed)}
+              aria-expanded={!propertiesCollapsed}
+              aria-label={propertiesCollapsed ? "Show Properties panel" : "Hide Properties panel"}
+            >
+              {propertiesCollapsed ? "◂ Show" : "Hide ▸"}
+            </button>
+          </div>
           {!propertiesCollapsed && (
             <AnalysisSettingsPanel
               definition={history.definition}

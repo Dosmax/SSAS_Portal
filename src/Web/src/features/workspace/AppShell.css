@@ -61,7 +61,10 @@
 }
 
 .app-shell__body--properties-collapsed {
-  grid-template-columns: 280px 1fr 32px;
+  /* Wide enough for the "◂ Show" toggle's visible text, not just an icon -- UX review
+     finding: an icon-only collapsed toggle was noticeably harder to rediscover than the
+     shelves panel's equivalent, which keeps visible text in both states. */
+  grid-template-columns: 280px 1fr 88px;
 }
 
 /* Scroll containment: a CSS grid item's default min-height is `auto` (its content's
@@ -142,6 +145,14 @@
 
 .model-explorer__leaf-caption {
   flex: 1;
+  /* UI review finding: without this, most realistic field names ("Product Category
+     Name", "Customer Alternate Id") wrap onto 2 lines in the 280px sidebar, producing
+     uneven row heights and roughly halving how many fields fit in the visible tree. The
+     row's own aria-label already carries the full caption for assistive tech. */
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .model-explorer__leaf-type {
@@ -332,22 +343,38 @@
   overflow-y: auto;
 }
 
-.app-shell__properties .app-shell__panel-toggle-button {
+.app-shell__properties-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-bottom: 8px;
+}
+
+.app-shell__properties-header h2 {
+  margin: 0;
+  font-size: 15px;
 }
 
 .app-shell__properties--collapsed {
   padding: 12px 4px;
-  display: flex;
-  justify-content: center;
 }
 
-.app-shell__properties--collapsed .app-shell__panel-toggle-button {
+.app-shell__properties--collapsed .app-shell__properties-header {
+  justify-content: center;
   margin-bottom: 0;
 }
 
 .analysis-settings section {
   margin-bottom: 16px;
+}
+
+/* UI review finding: the panel's 5 sections (Totals/Suppression/Sort/Top-Bottom-N/Layout)
+   ran together with only spacing between them, reading as one undifferentiated list on a
+   panel dense enough to need scrolling. */
+.analysis-settings section + section {
+  border-top: 1px solid var(--border, #d1d5db);
+  padding-top: 16px;
 }
 
 .analysis-settings h3 {
@@ -366,6 +393,15 @@
   flex-direction: column;
   gap: 4px;
   margin-top: 8px;
+}
+
+/* UI review finding: the form's default flex `align-items: stretch` made the submit
+   button full-width -- inverting visual hierarchy, since a disabled (no selection yet)
+   button became the single largest, most saturated shape in the panel while the actual
+   state text above it ("No active sort.") stayed small. Size to content instead, matching
+   how the inline "Clear" buttons in .analysis-settings__active-list already do. */
+.analysis-settings form button[type="submit"] {
+  align-self: flex-start;
 }
 
 .analysis-settings__active-list {
@@ -407,6 +443,24 @@
 
 .action-menu__trigger:hover:not(:disabled) {
   background: var(--panel-bg, #f7f8fa);
+}
+
+/* Toolbar-level ActionMenu triggers (e.g. Export) show visible text, not just the "..."
+   icon + aria-label, so they read like every other toolbar command (Undo/Save/Open/...)
+   instead of a per-row contextual menu -- UX review finding. Matches the global filled/
+   rounded `button` look (index.css) that .action-menu__trigger otherwise deliberately
+   overrides for the icon-only per-row/per-chip case. */
+.action-menu__trigger--labeled {
+  border: 1px solid var(--primary, #2563eb);
+  border-radius: 6px;
+  background: var(--primary, #2563eb);
+  color: #ffffff;
+  padding: 8px 16px;
+}
+
+.action-menu__trigger--labeled:hover:not(:disabled) {
+  background: var(--primary-hover, #1d4ed8);
+  border-color: var(--primary-hover, #1d4ed8);
 }
 
 .action-menu__list {

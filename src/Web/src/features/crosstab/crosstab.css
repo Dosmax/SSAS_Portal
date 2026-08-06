@@ -8,7 +8,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  border: 1px solid var(--border, #d0d0d5);
+  border: 1px solid var(--border, #d1d5db);
   border-radius: 4px;
   /* Classic (non-overlay) scrollbars -- the Windows default, e.g. Edge -- otherwise
      render on top of the last column/row instead of reserving their own space, covering
@@ -42,8 +42,8 @@
 
 .crosstab-grid th,
 .crosstab-grid td {
-  border-right: 1px solid var(--border, #d0d0d5);
-  border-bottom: 1px solid var(--border, #d0d0d5);
+  border-right: 1px solid var(--border, #d1d5db);
+  border-bottom: 1px solid var(--border, #d1d5db);
   padding: 4px 8px;
   white-space: nowrap;
   background: var(--bg, #ffffff);
@@ -143,14 +143,36 @@
   color: var(--muted, #666666);
 }
 
-.crosstab-grid__row-header--subtotal,
-.crosstab-grid__column-header--subtotal {
+/* Specificity, not just the property value, matters here -- same class of bug as the
+   ".crosstab-grid thead th.crosstab-grid__corner" fix above (see its comment). A plain
+   ".crosstab-grid__row-header--subtotal { background }" (0,1,0) loses the cascade to
+   ".crosstab-grid th, .crosstab-grid td { background }" (0,1,1); a plain
+   ".crosstab-grid__column-header--subtotal { background }" loses to
+   ".crosstab-grid thead th { background }" (0,1,2). Both modifier classes only kept their
+   font-weight by source-order tiebreak (equal specificity, declared later), never their
+   background -- so Grand Total/subtotal rows and columns rendered with no visible shading
+   at all, identical to an ordinary row/column. Qualifying with "th"/"thead th" makes the
+   modifier rule strictly more specific than the rule it needs to beat. */
+.crosstab-grid th.crosstab-grid__row-header--subtotal,
+.crosstab-grid thead th.crosstab-grid__column-header--subtotal {
   font-weight: 600;
   background: var(--panel-bg, #f7f8fa);
 }
 
-.crosstab-grid__row-header--grand-total,
-.crosstab-grid__column-header--grand-total {
+.crosstab-grid th.crosstab-grid__row-header--grand-total,
+.crosstab-grid thead th.crosstab-grid__column-header--grand-total {
+  font-weight: 700;
+  background: var(--panel-bg-dark, #eef0f3);
+}
+
+/* Same emphasis extended to the value cells themselves (CrosstabGrid.tsx), not just the
+   row/column header labels -- a grand-total number previously looked identical to any
+   other data cell. */
+.crosstab-grid td.crosstab-grid__cell--subtotal {
+  background: var(--panel-bg, #f7f8fa);
+}
+
+.crosstab-grid td.crosstab-grid__cell--grand-total {
   font-weight: 700;
   background: var(--panel-bg-dark, #eef0f3);
 }
