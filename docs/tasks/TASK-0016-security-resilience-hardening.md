@@ -5,12 +5,12 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [../project/MVP_ACCEPTANCE.md](../project/MVP_ACCEPTANCE.md), [../architecture/API_CONTRACTS.md](../architecture/API_CONTRACTS.md), [../architecture/SECURITY.md](../architecture/SECURITY.md), [../testing/SECURITY_TESTS.md](../testing/SECURITY_TESTS.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Security + resilience/availability-controls audit and hardening complete; independent code-reviewer pass performed and all 2 low-severity findings fixed. Performance, accessibility, and pilot-readiness slices remain open backlog work. TASK-0016's security + resilience slice is closed.
+Status: Security + resilience/availability-controls audit and hardening complete; independent code-reviewer pass performed and all 2 low-severity findings fixed. Accessibility slice audited and closed (see below). Performance and pilot-readiness slices remain open backlog work.
 Owner: Unassigned
 Risk: high (identity/authorization/availability-adjacent; per `.vibe/risk-policy.yaml`, two parallel audit passes + independent code-reviewer required)
 Acceptance IDs: AC-02 (single-identity security confirmed), AC-11 (availability controls), AC-14 (resilience)
 Created: 2026-08-03
-Updated: 2026-08-03 (independent code-reviewer pass, findings fixed)
+Updated: 2026-08-05 (accessibility slice audit)
 
 ## Objective
 
@@ -156,9 +156,29 @@ Fix: This is what step 5 below (updating API_CONTRACTS.md) addresses as part of 
 ## Known, documented limitations (not fixed this session; out-of-scope for this slice)
 
 - Performance optimization and load testing (next backlog slice).
-- Accessibility audit beyond existing jest-axe coverage (ADR-011; next backlog slice).
 - Two-identity RLS/OLS proof (ADR-010, deliberately deferred, environment-blocked).
 - RBAC/Diagnostics-role implementation (documented, unimplemented, requires architecture decision).
+
+## Accessibility slice audit (2026-08-05)
+
+Audit against `docs/ux/ACCESSIBILITY.md`'s full checklist (keyboard parity, focus, semantics, announcements). Scope: every interactive component under `src/Web/src/features/**`.
+
+**Method:** read every non-test `.tsx` component; for each, checked keyboard-only operability (no drag-only interaction), focus-trap/return-focus for dialogs, `:focus-visible` styling, non-color-only state encoding, and existing automated test coverage (jest-axe + keyboard interaction assertions per component).
+
+**1. [CONFIRMED GAP, FIXED] `ActionMenu.tsx` (shared by every ShelfChip and Model Explorer leaf row) had thin test coverage.**
+
+The component's own keyboard implementation was already correct (Escape returns focus, Arrow navigation, roving `tabIndex`, `aria-haspopup`/`aria-expanded`), but its existing test file only proved: opens on click, Enter activates + closes, Escape closes + returns focus. Untested: Arrow navigation actually skipping a `disabled` item (in either direction, with wraparound), a disabled item never firing `onSelect`, Tab closing the menu without forcing focus back to the trigger, and the `aria-expanded` state transition itself. Since every "Move to Rows/Columns" and "Replace with…"/"Remove" action in the whole app funnels through this one component, an undetected regression here would silently break keyboard access app-wide. Fix: 5 new tests added to the existing `ActionMenu.test.tsx` (8 total, up from 3), no production code change needed (the gap was in test coverage, not behavior).
+
+**Confirmed CLEAN** (checked, not just assumed):
+- Dialog focus-trap + Escape + return-focus-to-invoker: `NamePromptDialog.tsx` (Save As/Rename/Duplicate) and `MemberPicker.tsx`/`OpenAnalysisDialog.tsx` (own test files already cover this).
+- Focus does not disappear during query refresh: `CrosstabPanel` keeps the same `CrosstabGrid` mounted (same component instance, no remount) showing the stale `query.result` while `status === "refreshing"` — focus inside it (e.g. a resize handle) is never lost by React reconciliation, by construction of the existing "keep last successful result" design (docs/architecture/FRONTEND.md).
+- Global `:focus-visible` coverage: every plain `<button>`/`<input>`/`<select>` gets it from `src/Web/src/index.css`; custom non-native interactive elements (`.model-explorer__row`, `.shelf-chip`, `.action-menu__trigger`, `.crosstab-grid__resize-handle`) each have their own explicit `:focus-visible` rule.
+- Non-color-only state encoding: subtotal/grand-total (bold + literal "Total"/"Grand Total" text, not just a background tint), sort indicator (▲/▼ glyph + `aria-label`, not just color), stale/error results (`role="alert"`/`role="status"` text banners, not color-only), blank cells (empty text, not a color cue over real content).
+- Every drag-and-drop interaction added this session (member-to-filter, column resize, shelf-to-shelf move) already has its own keyboard equivalent, per the same rule this file's earlier passes were held to.
+
+No Medium/High-severity accessibility gaps found. Full re-scope of arrow-key cell-by-cell navigation inside the (virtualized) crosstab body was not attempted -- ACCESSIBILITY.md itself scopes grid roving-tabindex as "where practical," and the existing native `<table>`/`<th scope="row"/"col">` semantics already expose row/column/header relationships to assistive technology without it; a full ARIA-grid rewrite would be a large, separate change, not a fix for a confirmed defect.
+
+Validation: `npm run type-check && npm run lint && npx vitest run` -- all pass, 209/209 (201 pre-existing + 8 in the extended `ActionMenu.test.tsx`, up from 3).
 
 ## Validation evidence
 

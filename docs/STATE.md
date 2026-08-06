@@ -48,12 +48,14 @@ implemented, tested, and independently reviewed (security-reviewer + code-review
 with all findings fixed and re-verified. Hardening Phase 1 (security + resilience/availability-controls
 audit) is now complete: `TASK-0016`'s security+resilience slice is done (holistic
 two-pass audit + independent code-reviewer pass; 2 gaps fixed, 1 architectural gap flagged
-for docs). The remaining `TASK-0016` slices (performance, accessibility, pilot-readiness)
-are open backlog work per user prioritization and must be completed before the "Pilot ready"
-roadmap gate (docs/project/ROADMAP.md: "Limits, telemetry, accessibility, security review,
-and runbook complete") can close. Revisit the deferred two-identity RLS/OLS proof
-near the end of the project, before the "Security viability" gate can be considered
-closed.
+for docs). The accessibility slice is also now done (full audit against docs/ux/
+ACCESSIBILITY.md's checklist; 1 test-coverage gap found and fixed in `ActionMenu.tsx`,
+no Medium/High-severity findings). The remaining `TASK-0016` slices (performance,
+pilot-readiness) are open backlog work per user prioritization and must be completed
+before the "Pilot ready" roadmap gate (docs/project/ROADMAP.md: "Limits, telemetry,
+accessibility, security review, and runbook complete") can close. Revisit the deferred
+two-identity RLS/OLS proof near the end of the project, before the "Security viability"
+gate can be considered closed.
 
 ## Active work
 
@@ -284,6 +286,26 @@ closed.
   after low-severity code-reviewer fix since that touched only non-SSAS code),
   frontend all tests 151/151 (unchanged, frontend not modified), type-check/lint/build
   clean, zero vulnerable packages.
+- `TASK-0016` (accessibility slice): Full audit against `docs/ux/ACCESSIBILITY.md`'s
+  checklist (keyboard parity, focus, semantics, announcements) across every interactive
+  component under `src/Web/src/features/**`. One confirmed gap: `ActionMenu.tsx` (shared
+  by every ShelfChip and Model Explorer leaf row's "..." menu) had thin test coverage —
+  its own keyboard implementation was already correct, but Arrow-navigation-skips-disabled,
+  disabled-item-never-activates, Tab-closes-without-forcing-focus, and the
+  `aria-expanded` state transition were all untested; fixed by extending the existing
+  `ActionMenu.test.tsx` (3 → 8 tests), no production code change needed. Confirmed clean
+  (checked, not assumed): dialog focus-trap/Escape/return-focus (NamePromptDialog/
+  MemberPicker/OpenAnalysisDialog), focus persistence during query refresh (CrosstabGrid
+  stays mounted, never remounts, while showing the stale result), global `:focus-visible`
+  coverage (native controls via `index.css`; custom interactive elements each have their
+  own rule), non-color-only state encoding (subtotal/grand-total/sort/stale/error all use
+  text or glyphs, not color alone), and keyboard equivalents for every drag interaction
+  added this session. No Medium/High-severity findings. Full ARIA-grid roving-tabindex
+  cell-by-cell navigation inside the crosstab body was not attempted — out of scope (not a
+  confirmed defect; ACCESSIBILITY.md itself scopes it "where practical," and native
+  `<table>`/`<th scope>` semantics already expose row/column/header relationships).
+  Verified: type-check/lint clean, frontend tests 209/209 (201 pre-existing + 8 in the
+  extended ActionMenu.test.tsx).
 - `TASK-0017` (hierarchy/level browsing and "Run Query" button): Users can now browse SSAS
   Tabular natural/user hierarchies and their levels in the Model Explorer tree (Table >
   Hierarchy > Level, a new tree depth added to existing Table > Column/Measure structure);
@@ -433,12 +455,12 @@ closed.
 TASK-0017 (hierarchy/level browsing and "Run Query" button) is complete, including a
 full implementation with independent security-reviewer and code-reviewer passes, all
 findings closed (see "Active work" above and `docs/tasks/TASK-0017-hierarchy-level-browsing-
-and-run-query.md`). TASK-0016 (security + resilience slice) was completed earlier; the
-remaining TASK-0016 slices (performance, accessibility, pilot-readiness) are open backlog
-work and must be completed before the roadmap "Pilot ready" gate closes (docs/project/
-ROADMAP.md: "Limits, telemetry, accessibility, security review, and runbook complete").
-User prioritization chose to defer these slices; they are explicitly NOT done. Next work
-should be guided by user prioritization: whether to tackle the deferred TASK-0016 slices,
+and-run-query.md`). TASK-0016's security + resilience slice was completed earlier, and the
+accessibility slice is now also complete (see "Active work" above). The remaining
+TASK-0016 slices (performance, pilot-readiness) are open backlog work and must be
+completed before the roadmap "Pilot ready" gate closes (docs/project/ROADMAP.md: "Limits,
+telemetry, accessibility, security review, and runbook complete"). Next work should be
+guided by user prioritization: whether to tackle the remaining TASK-0016 slices,
 additional user-requested features, or other roadmap items.
 `.vibe/commands.yaml` has verified, working commands — see that file rather than re-
 detecting them. Note: TOPN's own tie-break behavior for genuinely tied measure values
