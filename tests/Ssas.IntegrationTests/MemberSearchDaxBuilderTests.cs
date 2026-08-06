@@ -33,13 +33,39 @@ public sealed class MemberSearchDaxBuilderTests
         Assert.Contains("CONTAINSSTRING('Product'[Name], \"O'Brien\"\" rig\")", dax);
     }
 
-    [Fact]
-    public void Build_NonStringColumn_IgnoresSearchTextServerSide_NoContainsString()
+    // Numeric/datetime columns now search too (real gap: a user searching a numeric
+    // "Product Id" column's member values via the Model Explorer's own search box saw the
+    // text box accept input but the list never actually narrow -- silently indistinguishable
+    // from a broken search from the user's perspective, even though it was the documented,
+    // scoped v1 behavior). FORMAT(...) makes the value into text CONTAINSSTRING can search,
+    // same substring semantics as a string column.
+    [Theory]
+    [InlineData("int64", "General Number")]
+    [InlineData("double", "General Number")]
+    [InlineData("decimal", "General Number")]
+    [InlineData("datetime", "General Date")]
+    public void Build_NumericOrDateColumnWithSearchText_WrapsInFormatBeforeContainsString(string dataType, string formatName)
     {
-        var dax = MemberSearchDaxBuilder.Build("Date", "Calendar Year", "int64", "2020", 11);
+        var dax = MemberSearchDaxBuilder.Build("Date", "Calendar Year", dataType, "2020", 11);
+
+        Assert.Contains($"CONTAINSSTRING(FORMAT('Date'[Calendar Year], \"{formatName}\"), \"2020\")", dax);
+    }
+
+    [Fact]
+    public void Build_BooleanColumn_IgnoresSearchTextServerSide_NoContainsString()
+    {
+        var dax = MemberSearchDaxBuilder.Build("Customer", "Owns House", "boolean", "true", 11);
 
         Assert.DoesNotContain("CONTAINSSTRING", dax);
-        Assert.Contains("VALUES('Date'[Calendar Year])", dax);
+        Assert.Contains("VALUES('Customer'[Owns House])", dax);
+    }
+
+    [Fact]
+    public void Build_NoSearchText_NumericColumn_NoContainsStringRegardlessOfType()
+    {
+        var dax = MemberSearchDaxBuilder.Build("Date", "Calendar Year", "int64", null, 11);
+
+        Assert.DoesNotContain("CONTAINSSTRING", dax);
     }
 
     [Fact]

@@ -53,6 +53,33 @@ public sealed class AdomdMemberSearchProofTests
         Assert.True(result.HasMore);
     }
 
+    // Real-SSAS proof that MemberSearchDaxBuilder's FORMAT(...) wrapping for non-string
+    // types actually executes and filters against real SSAS, not just a static DAX-text
+    // assertion (MemberSearchDaxBuilderTests only proves the shape, not that SSAS accepts
+    // and evaluates it correctly).
+    [Fact]
+    public async Task SearchAsync_SearchTextAgainstNumericColumn_FiltersToMatchingRealValues()
+    {
+        var calendarYear = new ColumnAuthorization.ResolvedColumn("Date", "Calendar Year", "int64");
+        var service = new AdomdMemberSearchService(new FakeCallerIdentityAccessor(), NullLogger<AdomdMemberSearchService>.Instance);
+        var context = LocalSsasFixture.BuildContext(Guid.NewGuid().ToString("n"));
+
+        var unfiltered = await service.SearchAsync(context, calendarYear, null, 50, QueryLimits.CreateDefault(), CancellationToken.None);
+        Assert.NotEmpty(unfiltered.Members);
+
+        // Search for the last two digits of a real year value present in the unfiltered
+        // page, so this proof holds regardless of exactly which years this local sample
+        // model actually contains.
+        var sampleYear = unfiltered.Members[0].Key;
+        var searchText = sampleYear[^2..];
+
+        var filtered = await service.SearchAsync(context, calendarYear, searchText, 50, QueryLimits.CreateDefault(), CancellationToken.None);
+
+        Assert.NotEmpty(filtered.Members);
+        Assert.All(filtered.Members, m => Assert.Contains(searchText, m.Key, StringComparison.Ordinal));
+        Assert.Contains(filtered.Members, m => m.Key == sampleYear);
+    }
+
     [Fact]
     public async Task SearchAsync_KeysRoundTripThroughTypedValueFormat()
     {

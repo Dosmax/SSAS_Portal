@@ -400,6 +400,27 @@ project, before the "Security viability" gate can be considered closed.
   measurement. Verified: type-check/lint clean, frontend tests 212/212 (210 pre-existing +
   2 new: search narrowing/fallback, subtotal/grand-total cell shading), real-browser
   spot check of every fix together.
+- **Member-search bug fix** (user-reported, not tied to a numbered task): the Model
+  Explorer's member-value search box (e.g. typing into an expanded "Product Id" column's
+  filter field) silently accepted input but never actually narrowed the list for any
+  non-string column -- `MemberSearchDaxBuilder.Build` only ever added `CONTAINSSTRING` for
+  `dataType == "string"`; every other type (int64, double, decimal, datetime, boolean)
+  was a documented, scoped v1 simplification that returned the full unfiltered page
+  regardless of search text, indistinguishable from a broken search from the user's own
+  perspective. Fixed for int64/double/decimal/datetime by wrapping the column in DAX's own
+  `FORMAT(column, "General Number"/"General Date")` before `CONTAINSSTRING` -- same
+  substring semantics as a string column (searching "52" against a numeric Product Id
+  column now matches 52, 152, 252, 520-529, 552, ...). No new injection surface: the only
+  caller-influenced text (the search string) still goes through the same
+  `DaxLiteralSerializer.Serialize` boundary as before; the format-string arguments
+  ("General Number"/"General Date") are hardcoded, never derived from the request.
+  `boolean` remains the one documented exception (only 2 possible members, no DAX-standard
+  boolean-to-text format worth adding an untested shape for). Verified: real-SSAS proof
+  test added (`AdomdMemberSearchProofTests.SearchAsync_SearchTextAgainstNumericColumn_
+  FiltersToMatchingRealValues`) plus 5 new `MemberSearchDaxBuilderTests` unit cases;
+  Ssas.IntegrationTests 240/242 (2 skipped, ADR-010), Api.IntegrationTests 87/87,
+  Sql.IntegrationTests 27/27, `dotnet format --verify-no-changes` clean; confirmed against
+  the real running app with Playwright (network-intercepted the actual filtered response).
 - `TASK-0017` (hierarchy/level browsing and "Run Query" button): Users can now browse SSAS
   Tabular natural/user hierarchies and their levels in the Model Explorer tree (Table >
   Hierarchy > Level, a new tree depth added to existing Table > Column/Measure structure);
