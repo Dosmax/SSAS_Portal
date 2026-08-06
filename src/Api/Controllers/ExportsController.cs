@@ -59,6 +59,7 @@ public sealed class ExportsController : ControllerBase
     private readonly ICallerIdentityAccessor _callerIdentityAccessor;
     private readonly ICorrelationIdAccessor _correlationIdAccessor;
     private readonly QueryLimits _limits;
+    private readonly ILogger<ExportsController> _logger;
 
     public ExportsController(
         IConnectionCatalog connectionCatalog,
@@ -72,7 +73,8 @@ public sealed class ExportsController : ControllerBase
         IExportJobService exportJobService,
         ICallerIdentityAccessor callerIdentityAccessor,
         ICorrelationIdAccessor correlationIdAccessor,
-        IOptions<QueryLimits> limits)
+        IOptions<QueryLimits> limits,
+        ILogger<ExportsController> logger)
     {
         _connectionCatalog = connectionCatalog;
         _metadataService = metadataService;
@@ -86,6 +88,7 @@ public sealed class ExportsController : ControllerBase
         _callerIdentityAccessor = callerIdentityAccessor;
         _correlationIdAccessor = correlationIdAccessor;
         _limits = limits.Value;
+        _logger = logger;
     }
 
     [HttpPost]
@@ -112,6 +115,12 @@ public sealed class ExportsController : ControllerBase
             var validation = _validator.Validate(request.Analysis, metadata, _limits);
             if (!validation.IsValid)
             {
+                // Same reasoning as QueriesController.RunQuery: a validation failure
+                // returns directly instead of throwing, so it never reaches
+                // SsasExceptionHandler's own logging.
+                _logger.LogInformation(
+                    "Export validation failed. correlationId={CorrelationId} modelId={ModelId} failureCount={FailureCount}",
+                    context.CorrelationId, context.ConnectionId, validation.Failures.Count);
                 return BuildInvalidAnalysisResponse(validation.Failures, context.CorrelationId);
             }
 
@@ -126,6 +135,14 @@ public sealed class ExportsController : ControllerBase
 
             var job = await _exportJobService.CreateAsync(
                 OwnerId(), name, format, result.ModelId, content, contentType, expiresAtUtc, cancellationToken);
+
+            // Only success-path completion record for exports anywhere -- counts/size/
+            // format only, per .claude/rules/backend.md "Log fingerprints and timings,
+            // not raw sensitive filters or result values"; never a cell value or the
+            // exported name (a user-chosen display string, not a stable/safe attribute).
+            _logger.LogInformation(
+                "Export completed. correlationId={CorrelationId} modelId={ModelId} exportId={ExportId} format={Format} elapsedMs={ElapsedMs} rowCount={RowCount} byteCount={ByteCount}",
+                context.CorrelationId, context.ConnectionId, job.Id, format, result.Elapsed.TotalMilliseconds, result.RowAxis.Count, content.Length);
 
             var response = ToStatusResponse(job.Id, job.Name, job.Format, job.CreatedAtUtc, job.ExpiresAtUtc);
             return CreatedAtAction(nameof(GetStatus), new { id = job.Id }, response);

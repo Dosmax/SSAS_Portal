@@ -53,12 +53,17 @@ ACCESSIBILITY.md's checklist; 1 test-coverage gap found and fixed in `ActionMenu
 no Medium/High-severity findings), and so is the performance/load slice (frontend
 rendering focus; a synthetic regression guard at the documented 50,000-row/100,000-cell
 ceiling plus a real-browser spot check, no gaps found; backend concurrent-load testing
-deliberately deferred pending a load-testing tool decision). The remaining `TASK-0016`
-slice (pilot-readiness) is open backlog work per user prioritization and must be
-completed before the "Pilot ready" roadmap gate (docs/project/ROADMAP.md: "Limits,
-telemetry, accessibility, security review, and runbook complete") can close. Revisit the
-deferred two-identity RLS/OLS proof near the end of the project, before the "Security viability"
-gate can be considered closed.
+deliberately deferred pending a load-testing tool decision). The pilot-readiness slice is
+also now done: limits/accessibility/security-review/runbook were all confirmed already
+satisfied, and the one real gap found (no success/validation-failure log anywhere, only
+SSAS-operation start/failure) was closed with structured `ILogger` completion logging in
+`QueriesController`/`ExportsController` using only the documented safe attributes. **All
+four `TASK-0016` slices are now closed**, closing the "Pilot ready" roadmap gate
+(docs/project/ROADMAP.md: "Limits, telemetry, accessibility, security review, and runbook
+complete"). Full distributed tracing/metrics (OBSERVABILITY.md's complete vision) remains
+open but is a "Production ready" gate concern requiring a telemetry-platform choice, not a
+Pilot-ready blocker. Revisit the deferred two-identity RLS/OLS proof near the end of the
+project, before the "Security viability" gate can be considered closed.
 
 ## Active work
 
@@ -329,6 +334,39 @@ gate can be considered closed.
   covers). No performance regressions or gaps found. Backend concurrent-load testing
   remains open backlog work if picked up later.
   Verified: type-check/lint clean, frontend tests 210/210 (209 pre-existing + 1 new).
+- `TASK-0016` (pilot-readiness slice): Checked each of the "Pilot ready" gate's 5
+  components against actual repo state. Limits, accessibility, and security review were
+  already closed by this task's earlier slices. The runbook (`docs/operations/
+  RUNBOOK.md`) already existed and is substantively complete (first-response steps, a
+  symptom/check/action table per documented error code, security-incident escalation,
+  deploy/rollback guidance) — no gap, no change. Telemetry was the one real gap:
+  `docs/operations/OBSERVABILITY.md` documents a full distributed-trace/metrics vision,
+  but the codebase had `ILogger` in only 2 `src/Api` files (correlation middleware,
+  global exception handler) plus 4 `src/Infrastructure.Ssas` files logging SSAS-operation
+  START and FAILURE only — no log line existed anywhere for a request's SUCCESSFUL
+  completion, and none at all for a validation failure (which returns directly rather
+  than throwing, so it never reaches the global exception handler). The runbook's own
+  "search trace by correlation ID" step would find nothing for the two most common real
+  outcomes. Fixed: added `ILogger<QueriesController>`/`ILogger<ExportsController>` with
+  structured completion/validation-failure logs using only the documented safe attributes
+  (correlation ID, model ID, fingerprint, elapsed time, row/column/measure counts,
+  truncation flags, warning count for queries; correlation ID, model ID, export ID,
+  format, elapsed time, row count, byte count for exports) — never a filter, cell value,
+  generated DAX, or raw identity, per `.claude/rules/backend.md` "Log fingerprints and
+  timings, not raw sensitive filters or result values." Verified against the real running
+  app: a real query through the actual UI produced the exact expected log line in the
+  backend console. Full distributed tracing (`ActivitySource` spans) and aggregated
+  metrics (p50/p95/p99, cache hit ratio) remain deliberately deferred — would need a real
+  telemetry-platform choice (OpenTelemetry SDK + an exporter), a genuine infra/vendor
+  decision not invented unilaterally, consistent with the performance slice's
+  load-testing-tool deferral; this is a "Production ready" gate concern, not "Pilot
+  ready." Also fixed, opportunistically: a pre-existing, unrelated whitespace-format
+  violation in `src/Domain/Query/QueryResult.cs`, found while re-running `dotnet format
+  --verify-no-changes` (not introduced this session, just never previously caught, and
+  format_check must pass to commit).
+  Verified: `dotnet build` clean (0 warnings/errors), `dotnet format --verify-no-changes`
+  clean, Api.IntegrationTests 87/87, Sql.IntegrationTests 27/27, Ssas.IntegrationTests
+  (real local SSAS instance) 234/236 (2 skipped, ADR-010, expected).
 - **UX/UI review pass** (user-requested, not tied to a numbered task): added two new
   project agent definitions, `.claude/agents/ux-reviewer.md` and `.claude/agents/
   ui-reviewer.md` (read-only, recommendation-only, matching the existing architect/
@@ -511,13 +549,17 @@ gate can be considered closed.
 TASK-0017 (hierarchy/level browsing and "Run Query" button) is complete, including a
 full implementation with independent security-reviewer and code-reviewer passes, all
 findings closed (see "Active work" above and `docs/tasks/TASK-0017-hierarchy-level-browsing-
-and-run-query.md`). TASK-0016's security + resilience, accessibility, and performance/load
-slices are all now complete (see "Active work" above). The remaining TASK-0016 slice
-(pilot-readiness) is open backlog work and must be completed before the roadmap "Pilot
-ready" gate closes (docs/project/ROADMAP.md: "Limits, telemetry, accessibility, security
-review, and runbook complete"). Next work should be guided by user prioritization: whether
-to tackle the pilot-readiness slice, backend concurrent-load testing (needs a load-testing
-tool decision first), additional user-requested features, or other roadmap items.
+and-run-query.md`). All four TASK-0016 slices (security + resilience, accessibility,
+performance/load, pilot-readiness) are now complete (see "Active work" above), closing
+the roadmap "Pilot ready" gate (docs/project/ROADMAP.md: "Limits, telemetry,
+accessibility, security review, and runbook complete"). What remains, deliberately
+deferred pending decisions this session did not make unilaterally: backend concurrent-
+load testing (needs a load-testing tool choice) and full distributed tracing/metrics
+(needs a telemetry-platform choice) — both "Production ready" gate concerns, not "Pilot
+ready" blockers. Next work should be guided by user prioritization: whether to tackle
+either of those platform decisions, the "Production ready" gate's other components
+(deploy/rollback tested, ownership/SLA agreed), additional user-requested features, or
+other roadmap items.
 `.vibe/commands.yaml` has verified, working commands — see that file rather than re-
 detecting them. Note: TOPN's own tie-break behavior for genuinely tied measure values
 remains a documented, non-blocking residual gap (see TASK-0005 "Result") worth revisiting

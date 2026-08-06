@@ -34,10 +34,12 @@
 - ~~TASK-0015 — CSV/XLSX exports.~~ Done, see
   `docs/tasks/TASK-0015-csv-xlsx-exports.md` (independent security-reviewer/code-reviewer
   pass, 1 Blocking + 4 Medium/Low findings fixed).
-- TASK-0016 — Security + resilience hardening (security/resilience slice done, see
-  `docs/tasks/TASK-0016-security-resilience-hardening.md` — holistic audit + independent
-  code-reviewer pass; 2 gaps fixed, 1 architectural gap flagged for docs). Performance,
-  accessibility, pilot-readiness slices remain open backlog work.
+- ~~TASK-0016 — Security, resilience, accessibility, performance, and pilot-readiness
+  hardening.~~ Done, see `docs/tasks/TASK-0016-security-resilience-hardening.md` — all 4
+  slices closed (holistic security+resilience audit; accessibility audit; performance/
+  load audit; pilot-readiness audit closing the telemetry gap for success/failure
+  logging). Full distributed tracing/metrics (OpenTelemetry/APM platform choice) remains
+  open, but is a Production-ready-gate decision, not a Pilot-ready blocker.
 
 ## User-requested features (beyond original backlog)
 

@@ -38,6 +38,7 @@ public sealed class QueriesController : ControllerBase
     private readonly IQueryCancellationRegistry _cancellationRegistry;
     private readonly IQueryConcurrencyLimiter _concurrencyLimiter;
     private readonly QueryLimits _limits;
+    private readonly ILogger<QueriesController> _logger;
 
     public QueriesController(
         IConnectionCatalog connectionCatalog,
@@ -50,7 +51,8 @@ public sealed class QueriesController : ControllerBase
         ICorrelationIdAccessor correlationIdAccessor,
         IQueryCancellationRegistry cancellationRegistry,
         IQueryConcurrencyLimiter concurrencyLimiter,
-        IOptions<QueryLimits> limits)
+        IOptions<QueryLimits> limits,
+        ILogger<QueriesController> logger)
     {
         _connectionCatalog = connectionCatalog;
         _metadataService = metadataService;
@@ -63,6 +65,7 @@ public sealed class QueriesController : ControllerBase
         _cancellationRegistry = cancellationRegistry;
         _concurrencyLimiter = concurrencyLimiter;
         _limits = limits.Value;
+        _logger = logger;
     }
 
     [HttpPost]
@@ -97,6 +100,12 @@ public sealed class QueriesController : ControllerBase
                 var validation = _validator.Validate(request.Analysis, metadata, _limits);
                 if (!validation.IsValid)
                 {
+                    // A validation failure returns a response directly rather than
+                    // throwing, so it never reaches SsasExceptionHandler's own logging --
+                    // without this, a 400 INVALID_ANALYSIS had zero log trail anywhere.
+                    _logger.LogInformation(
+                        "Query validation failed. correlationId={CorrelationId} modelId={ModelId} failureCount={FailureCount}",
+                        context.CorrelationId, context.ConnectionId, validation.Failures.Count);
                     return BuildInvalidAnalysisResponse(validation.Failures, context.CorrelationId);
                 }
 
@@ -106,6 +115,19 @@ public sealed class QueriesController : ControllerBase
 
                 var result = _transformer.Transform(plan, raw, _limits);
                 result = result with { StateRevision = request.StateRevision, CorrelationId = context.CorrelationId };
+
+                // The only success-path completion record anywhere in the pipeline (the
+                // SSAS execution layer itself only logs the start of execution and
+                // failures, docs/architecture/OBSERVABILITY.md's own documented "Metrics"
+                // -- row/cell counts, durations, limit rejections -- had no log trail to
+                // source from at all before this). Counts/flags only, per
+                // .claude/rules/backend.md "Log fingerprints and timings, not raw
+                // sensitive filters or result values" -- never a filter value or a cell.
+                _logger.LogInformation(
+                    "Query completed. correlationId={CorrelationId} modelId={ModelId} fingerprint={Fingerprint} elapsedMs={ElapsedMs} rowCount={RowCount} columnCount={ColumnCount} measureCount={MeasureCount} truncatedByRowLimit={TruncatedByRowLimit} truncatedByCellLimit={TruncatedByCellLimit} warningCount={WarningCount}",
+                    context.CorrelationId, context.ConnectionId, plan.Fingerprint, result.Elapsed.TotalMilliseconds,
+                    result.RowAxis.Count, result.ColumnAxis.Count, result.Measures.Count,
+                    result.TruncatedByRowLimit, result.TruncatedByCellLimit, result.Warnings.Count);
 
                 return Ok(result);
             }

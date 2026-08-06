@@ -5,12 +5,12 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [../project/MVP_ACCEPTANCE.md](../project/MVP_ACCEPTANCE.md), [../architecture/API_CONTRACTS.md](../architecture/API_CONTRACTS.md), [../architecture/SECURITY.md](../architecture/SECURITY.md), [../testing/SECURITY_TESTS.md](../testing/SECURITY_TESTS.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Security + resilience/availability-controls audit and hardening complete; independent code-reviewer pass performed and all 2 low-severity findings fixed. Accessibility slice audited and closed. Performance/load slice (frontend crosstab rendering focus) audited and closed (see below). Pilot-readiness slice remains open backlog work.
+Status: Security + resilience/availability-controls audit and hardening complete; independent code-reviewer pass performed and all 2 low-severity findings fixed. Accessibility slice audited and closed. Performance/load slice (frontend crosstab rendering focus) audited and closed. Pilot-readiness slice closed for the parts addressable without a new platform decision (see below); full distributed tracing/metrics (OBSERVABILITY.md's complete vision) explicitly deferred to a Production-ready-gate platform choice. All four TASK-0016 slices now closed.
 Owner: Unassigned
 Risk: high (identity/authorization/availability-adjacent; per `.vibe/risk-policy.yaml`, two parallel audit passes + independent code-reviewer required)
 Acceptance IDs: AC-02 (single-identity security confirmed), AC-11 (availability controls), AC-14 (resilience)
 Created: 2026-08-03
-Updated: 2026-08-06 (performance/load slice, frontend rendering focus)
+Updated: 2026-08-06 (pilot-readiness slice: telemetry gap, runbook check)
 
 ## Objective
 
@@ -163,6 +163,16 @@ Fix: This is what step 5 below (updating API_CONTRACTS.md) addresses as part of 
   backlog work if picked up later.
 - Two-identity RLS/OLS proof (ADR-010, deliberately deferred, environment-blocked).
 - RBAC/Diagnostics-role implementation (documented, unimplemented, requires architecture decision).
+- Full distributed tracing (ActivitySource spans across the 10 stages `docs/operations/
+  OBSERVABILITY.md` describes) and aggregated metrics (p50/p95/p99 duration, cache hit
+  ratio, etc.) -- would require adopting a real telemetry platform (OpenTelemetry SDK +
+  an exporter: Application Insights, OTLP/Prometheus, or similar), a genuine
+  infrastructure/vendor decision this session did not make unilaterally, consistent with
+  how the load-testing-tool decision above was also left open rather than invented. The
+  pilot-readiness slice below closes the more urgent, dependency-free gap instead
+  (structured completion/failure logs with the documented safe attributes, so the
+  runbook's "search trace by correlation ID" step actually finds something for every
+  outcome, not just unhandled exceptions).
 
 ## Accessibility slice audit (2026-08-05)
 
@@ -202,6 +212,26 @@ Built and ran a real query (Customer Id rows × 1 measure) against the actual lo
 **No performance regressions or algorithmic gaps found.** Backend concurrent-load testing (multiple simultaneous users, tool selection) remains open backlog work -- see "Known, documented limitations" above.
 
 Validation: `npm run type-check && npm run lint && npx vitest run` -- all pass, 210/210 (209 pre-existing + 1 new).
+
+## Pilot-readiness slice audit (2026-08-06)
+
+Scope: check each of the "Pilot ready" roadmap gate's five components (`docs/project/ROADMAP.md`: "Limits, telemetry, accessibility, security review, and runbook complete") against actual repository state, then fix what's addressable without a new platform/vendor decision.
+
+**1. [Confirmed, no change needed] Limits.** `QueryLimits` are documented (`docs/architecture/BACKEND.md`) and enforced (confirmed during the earlier security+resilience pass: timeout, row/cell caps, concurrency limiter, export-count cap all have real tests against real SSAS data).
+
+**2. [Confirmed, no change needed] Accessibility.** Closed in this task's own earlier accessibility slice (see above).
+
+**3. [Confirmed, no change needed] Security review.** Closed in this task's own earlier security+resilience slice (see above).
+
+**4. [Confirmed CLEAN] Runbook.** `docs/operations/RUNBOOK.md` already exists and is substantively complete: first-response steps, a symptom/check/action table for every documented error code, a security-incident escalation trigger, and deployment/rollback guidance ("Agents never execute production rollback or irreversible migration automatically"). No gap found; no change made.
+
+**5. [CONFIRMED GAP, PARTIALLY FIXED] Telemetry.** `docs/operations/OBSERVABILITY.md` documents a full distributed-trace/metrics vision (10 pipeline stages, safe attributes, p50/p95/p99 duration, cache hit ratios, etc.), but the actual codebase had `ILogger` in only two `src/Api` files (the correlation-ID middleware doc comment and the global exception handler) plus four `src/Infrastructure.Ssas` files that log the START of SSAS operations and their FAILURES -- there was no log line anywhere for a request's SUCCESSFUL completion, and none at all for a validation failure (which returns a response directly rather than throwing, so it never reaches the global exception handler's own logging). In practice: the runbook's own first-response step 3, "Search trace by correlation ID," would find nothing for the two most common real outcomes (a normal successful query, or a caller's own invalid request) -- only for a genuine unhandled exception.
+
+Fix: added `ILogger<QueriesController>`/`ILogger<ExportsController>` and two new `LogInformation` call sites each (validation-failure and successful-completion), using only the documented safe attributes -- correlation ID, model ID, fingerprint, elapsed time (already captured on `QueryResult.Elapsed`, not re-measured), row/column/measure counts, truncation flags, warning count (queries); correlation ID, model ID, export ID, format, elapsed time, row count, byte count (exports). Never a filter value, cell value, generated DAX, or raw caller identity, per `.claude/rules/backend.md` "Log fingerprints and timings, not raw sensitive filters or result values." Verified against the real running app: built and ran a real query through the actual UI, confirmed the exact expected log line appeared in the backend console with real values (`correlationId=... modelId=adventure-works-internet-sales fingerprint=... elapsedMs=314.3 rowCount=250 ... truncatedByRowLimit=True ... warningCount=1`).
+
+**Deliberately NOT fixed this session:** full distributed tracing (`ActivitySource` spans across all 10 documented pipeline stages) and aggregated metrics (p50/p95/p99, cache hit ratio) -- these require a real telemetry platform choice (OpenTelemetry SDK + an exporter: Application Insights, OTLP, Prometheus, or similar), a genuine infrastructure/vendor decision this session did not make unilaterally, consistent with how the performance slice's load-testing-tool decision was also left open rather than invented. This is a `docs/project/ROADMAP.md` "Production ready" gate concern ("ownership/SLA agreed"), not a `Pilot ready` blocker -- a pilot's diagnostic needs (the runbook's own "search trace by correlation ID" step) are now actually served for every real outcome, not just crashes.
+
+Validation: `dotnet build SsasStudio.slnx --no-restore` clean (0 warnings/errors); `dotnet format SsasStudio.slnx --verify-no-changes --no-restore` clean (also fixed a pre-existing, unrelated whitespace-format violation in `src/Domain/Query/QueryResult.cs` found while re-running this check -- not introduced this session, just never previously caught); `test_unit` (Api.IntegrationTests) 87/87; `test_persistence` (Sql.IntegrationTests) 27/27; `test_integration` (Ssas.IntegrationTests, real local SSAS instance) 234/236 (2 skipped, ADR-010, expected).
 
 ## Validation evidence
 
