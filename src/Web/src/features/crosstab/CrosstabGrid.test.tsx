@@ -261,6 +261,48 @@ describe("CrosstabGrid", () => {
     expect(spacerRows.length).toBeGreaterThan(0)
   })
 
+  // TASK-0016 performance slice: regression guard at the documented ceiling
+  // (src/Domain's QueryLimits, docs/architecture/BACKEND.md "50,000 source rows,
+  // 100,000 rendered cells") -- 50,000 rows x 2 measures = 100,000 cells, the largest
+  // result SSAS is ever allowed to hand back. Proves virtualization actually engages at
+  // this scale (not just the small n=60 sample above) and that no O(n^2)-class
+  // computation sneaks into the render path as row count grows. jsdom has no real layout
+  // engine, so this is a floor on catching an algorithmic regression, not a real-browser
+  // paint/scroll timing measurement -- see this task's own report for real-browser
+  // verification against the actually-running app.
+  it("stays fast and keeps the rendered DOM bounded at the documented 50,000-row / 100,000-cell ceiling", () => {
+    const rowCount = 50_000
+    const result = baseResult({
+      columnFields: [],
+      columnAxis: [],
+      measures: [
+        { objectId: "measure::Sales::Amount", caption: "Amount", dataType: "double", formatString: null },
+        { objectId: "measure::Sales::Margin", caption: "Margin", dataType: "double", formatString: null },
+      ],
+      rowAxis: Array.from({ length: rowCount }, (_, i) => member([`Row ${i}`])),
+      cells: Array.from({ length: rowCount }, (_, i) => [[cell(i, String(i)), cell(i, String(i))]]),
+    })
+
+    const start = performance.now()
+    const { container } = render(<CrosstabGrid result={result} />)
+    const elapsedMs = performance.now() - start
+
+    // Generous budget for a component-test (jsdom) render of the full pipeline (windowed-
+    // range computation, collapse-visibility scan, colgroup, header rows): this is meant
+    // to catch a catastrophic O(n^2)-class regression, not to assert a tight perf number.
+    expect(elapsedMs).toBeLessThan(3000)
+
+    // Only a small window of rows should ever be in the DOM at once, regardless of the
+    // true row count -- the whole point of virtualization.
+    const renderedRowHeaders = container.querySelectorAll(".crosstab-grid__row-header")
+    expect(renderedRowHeaders.length).toBeGreaterThan(0)
+    expect(renderedRowHeaders.length).toBeLessThan(200)
+
+    // <colgroup> width source (TASK-0016 horizontal-scroll fix) must still be exactly
+    // 1 row-header field + 2 measure columns, independent of row count.
+    expect(container.querySelectorAll("colgroup col")).toHaveLength(3)
+  })
+
   it("has no automated accessibility violations on a representative result with totals", async () => {
     const result = baseResult({
       rowAxis: [member(["2012"]), member([null], { isSubtotal: true, isGrandTotal: true })],

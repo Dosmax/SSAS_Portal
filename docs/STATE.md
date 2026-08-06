@@ -50,11 +50,14 @@ audit) is now complete: `TASK-0016`'s security+resilience slice is done (holisti
 two-pass audit + independent code-reviewer pass; 2 gaps fixed, 1 architectural gap flagged
 for docs). The accessibility slice is also now done (full audit against docs/ux/
 ACCESSIBILITY.md's checklist; 1 test-coverage gap found and fixed in `ActionMenu.tsx`,
-no Medium/High-severity findings). The remaining `TASK-0016` slices (performance,
-pilot-readiness) are open backlog work per user prioritization and must be completed
-before the "Pilot ready" roadmap gate (docs/project/ROADMAP.md: "Limits, telemetry,
-accessibility, security review, and runbook complete") can close. Revisit the deferred
-two-identity RLS/OLS proof near the end of the project, before the "Security viability"
+no Medium/High-severity findings), and so is the performance/load slice (frontend
+rendering focus; a synthetic regression guard at the documented 50,000-row/100,000-cell
+ceiling plus a real-browser spot check, no gaps found; backend concurrent-load testing
+deliberately deferred pending a load-testing tool decision). The remaining `TASK-0016`
+slice (pilot-readiness) is open backlog work per user prioritization and must be
+completed before the "Pilot ready" roadmap gate (docs/project/ROADMAP.md: "Limits,
+telemetry, accessibility, security review, and runbook complete") can close. Revisit the
+deferred two-identity RLS/OLS proof near the end of the project, before the "Security viability"
 gate can be considered closed.
 
 ## Active work
@@ -306,6 +309,26 @@ gate can be considered closed.
   `<table>`/`<th scope>` semantics already expose row/column/header relationships).
   Verified: type-check/lint clean, frontend tests 209/209 (201 pre-existing + 8 in the
   extended ActionMenu.test.tsx).
+- `TASK-0016` (performance/load slice, frontend rendering focus): No numeric SLA/latency
+  target is documented anywhere, and `.vibe/commands.yaml`'s `test_e2e` is explicitly
+  unconfigured, so backend concurrent-load testing was deliberately out of scope (would
+  require adopting a new load-testing tool, a real infra decision — not invented
+  unilaterally). User prioritization scoped this pass to the frontend crosstab render
+  path against the one documented ceiling that exists (`QueryLimits`: 50,000 source rows,
+  100,000 rendered cells). Analysis found no O(n²)-class pattern in the virtualization
+  path (`useWindowedList.ts`'s windowed slice is O(k) in visible-window size; the one
+  full-array pass per render, collapse-visibility resolution, is O(n × fieldCount), linear
+  not quadratic). Added a synthetic Vitest regression guard at the exact documented
+  ceiling (50,000 rows × 2 measures = 100,000 cells): render completes in well under 100ms
+  (3s budget), rendered DOM stays under 200 row-header cells regardless of true row count,
+  colgroup stays correct. Real-browser spot check (Playwright, ad hoc, against the real
+  local SSAS instance) at the app's own default 250-visible-item cap: ~900ms query+render,
+  27 DOM row-headers rendered (virtualized), ~72ms scroll response, zero console errors —
+  confirms real-world responsiveness at the default operating point (does not by itself
+  prove the full 50,000-row ceiling under real SSAS load, which the synthetic test
+  covers). No performance regressions or gaps found. Backend concurrent-load testing
+  remains open backlog work if picked up later.
+  Verified: type-check/lint clean, frontend tests 210/210 (209 pre-existing + 1 new).
 - `TASK-0017` (hierarchy/level browsing and "Run Query" button): Users can now browse SSAS
   Tabular natural/user hierarchies and their levels in the Model Explorer tree (Table >
   Hierarchy > Level, a new tree depth added to existing Table > Column/Measure structure);
@@ -455,13 +478,13 @@ gate can be considered closed.
 TASK-0017 (hierarchy/level browsing and "Run Query" button) is complete, including a
 full implementation with independent security-reviewer and code-reviewer passes, all
 findings closed (see "Active work" above and `docs/tasks/TASK-0017-hierarchy-level-browsing-
-and-run-query.md`). TASK-0016's security + resilience slice was completed earlier, and the
-accessibility slice is now also complete (see "Active work" above). The remaining
-TASK-0016 slices (performance, pilot-readiness) are open backlog work and must be
-completed before the roadmap "Pilot ready" gate closes (docs/project/ROADMAP.md: "Limits,
-telemetry, accessibility, security review, and runbook complete"). Next work should be
-guided by user prioritization: whether to tackle the remaining TASK-0016 slices,
-additional user-requested features, or other roadmap items.
+and-run-query.md`). TASK-0016's security + resilience, accessibility, and performance/load
+slices are all now complete (see "Active work" above). The remaining TASK-0016 slice
+(pilot-readiness) is open backlog work and must be completed before the roadmap "Pilot
+ready" gate closes (docs/project/ROADMAP.md: "Limits, telemetry, accessibility, security
+review, and runbook complete"). Next work should be guided by user prioritization: whether
+to tackle the pilot-readiness slice, backend concurrent-load testing (needs a load-testing
+tool decision first), additional user-requested features, or other roadmap items.
 `.vibe/commands.yaml` has verified, working commands — see that file rather than re-
 detecting them. Note: TOPN's own tie-break behavior for genuinely tied measure values
 remains a documented, non-blocking residual gap (see TASK-0005 "Result") worth revisiting

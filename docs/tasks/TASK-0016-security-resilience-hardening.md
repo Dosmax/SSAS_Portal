@@ -5,12 +5,12 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [../project/MVP_ACCEPTANCE.md](../project/MVP_ACCEPTANCE.md), [../architecture/API_CONTRACTS.md](../architecture/API_CONTRACTS.md), [../architecture/SECURITY.md](../architecture/SECURITY.md), [../testing/SECURITY_TESTS.md](../testing/SECURITY_TESTS.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Security + resilience/availability-controls audit and hardening complete; independent code-reviewer pass performed and all 2 low-severity findings fixed. Accessibility slice audited and closed (see below). Performance and pilot-readiness slices remain open backlog work.
+Status: Security + resilience/availability-controls audit and hardening complete; independent code-reviewer pass performed and all 2 low-severity findings fixed. Accessibility slice audited and closed. Performance/load slice (frontend crosstab rendering focus) audited and closed (see below). Pilot-readiness slice remains open backlog work.
 Owner: Unassigned
 Risk: high (identity/authorization/availability-adjacent; per `.vibe/risk-policy.yaml`, two parallel audit passes + independent code-reviewer required)
 Acceptance IDs: AC-02 (single-identity security confirmed), AC-11 (availability controls), AC-14 (resilience)
 Created: 2026-08-03
-Updated: 2026-08-05 (accessibility slice audit)
+Updated: 2026-08-06 (performance/load slice, frontend rendering focus)
 
 ## Objective
 
@@ -155,7 +155,12 @@ Fix: This is what step 5 below (updating API_CONTRACTS.md) addresses as part of 
 
 ## Known, documented limitations (not fixed this session; out-of-scope for this slice)
 
-- Performance optimization and load testing (next backlog slice).
+- Backend concurrent-load testing (multiple simultaneous users/queries against a real
+  SSAS instance) -- deliberately out of scope for this slice; would require choosing a
+  new load-testing tool (k6/NBomber/etc., a real infra decision), and no numeric
+  SLA/latency target is documented anywhere to test against. User prioritization chose
+  the frontend rendering focus instead for this pass (see below); this remains open
+  backlog work if picked up later.
 - Two-identity RLS/OLS proof (ADR-010, deliberately deferred, environment-blocked).
 - RBAC/Diagnostics-role implementation (documented, unimplemented, requires architecture decision).
 
@@ -179,6 +184,24 @@ The component's own keyboard implementation was already correct (Escape returns 
 No Medium/High-severity accessibility gaps found. Full re-scope of arrow-key cell-by-cell navigation inside the (virtualized) crosstab body was not attempted -- ACCESSIBILITY.md itself scopes grid roving-tabindex as "where practical," and the existing native `<table>`/`<th scope="row"/"col">` semantics already expose row/column/header relationships to assistive technology without it; a full ARIA-grid rewrite would be a large, separate change, not a fix for a confirmed defect.
 
 Validation: `npm run type-check && npm run lint && npx vitest run` -- all pass, 209/209 (201 pre-existing + 8 in the extended `ActionMenu.test.tsx`, up from 3).
+
+## Performance/load slice audit (2026-08-06)
+
+Scope decision: no numeric SLA/latency target is documented anywhere in the repo (checked `docs/project/MVP_ACCEPTANCE.md`, `docs/architecture/SYSTEM_OVERVIEW.md`, `docs/architecture/BACKEND.md`), and `.vibe/commands.yaml`'s `test_e2e` is explicitly `""` ("Not yet configured; no end-to-end runner exists in this kit yet"). Backend concurrent-load testing would require adopting a new load-testing tool (a real infra decision, not something to invent unilaterally per CLAUDE.md "Never invent project commands"). User prioritization scoped this pass to the frontend crosstab rendering path instead, against the one concrete, already-documented ceiling that exists: `docs/architecture/BACKEND.md`'s `QueryLimits` — 50,000 source rows, 100,000 rendered cells.
+
+**Analysis:** reviewed `useWindowedList.ts` (the crosstab/explorer virtualization hook) and `CrosstabGrid.tsx`'s render path for algorithmic complexity. The windowed slice itself (`items.slice(startIndex, endIndex)`) is O(k) in the visible window size, not O(n) in total row count. The one full-array pass per render, `visibleRowIndices` (map+filter over the entire `result.rowAxis` to resolve which rows survive the current drill-collapse state), is O(n × fieldCount) — unavoidable (something has to determine which rows are collapsed-away) but linear, not quadratic; no O(n²) pattern found.
+
+**1. [Verified, no change needed] Synthetic regression guard at the documented ceiling.**
+
+Added a Vitest test (`CrosstabGrid.test.tsx`, new) rendering 50,000 row members × 2 measures (100,000 cells, the exact documented maximum) and asserting: render completes in well under a generous 3-second budget (actual: well under 100ms), the rendered DOM row-header count stays under 200 regardless of the 50,000 true row count (virtualization engaging correctly at this scale, not just the pre-existing 60-row sample), and the `<colgroup>` (this task's own earlier horizontal-scroll fix) still emits exactly 3 `<col>`s independent of row count. jsdom has no real layout engine, so this is a floor against a catastrophic algorithmic regression (e.g. an accidental O(n²) creeping in later), not a real-browser paint/scroll timing proof.
+
+**2. [Verified against the real running app] Real-browser spot check.**
+
+Built and ran a real query (Customer Id rows × 1 measure) against the actual local SSAS instance via the running dev servers, using Playwright (ad hoc, not part of this repo's test infra — see this task's earlier horizontal-scroll fix for the same methodology). Result: the query returned 251 rows -- the app's own default visible-axis-item cap (`docs/architecture/BACKEND.md`: "50 default/250 max visible axis items"), not the underlying ~18,000-row Customer dimension's full cardinality, since no UI action was taken to raise that limit. Within that real result: query (network round-trip + render) completed in ~900ms, the DOM held only 27 rendered row-header cells (virtualized, not 251), and a scroll-to-middle interaction completed in ~72ms with no console errors. This confirms real-world responsiveness at the app's own default operating point; it does not by itself prove the full 50,000-row ceiling under real SSAS load, which the synthetic test above covers instead.
+
+**No performance regressions or algorithmic gaps found.** Backend concurrent-load testing (multiple simultaneous users, tool selection) remains open backlog work -- see "Known, documented limitations" above.
+
+Validation: `npm run type-check && npm run lint && npx vitest run` -- all pass, 210/210 (209 pre-existing + 1 new).
 
 ## Validation evidence
 
