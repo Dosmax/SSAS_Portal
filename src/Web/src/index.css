@@ -11,19 +11,62 @@
   --title-dark: #374151;
   --accent: #16a34a;
   --border: #d1d5db;
-  --panel-bg: #f7f8fa;
-  --panel-bg-dark: #eef0f3;
+  /* Visibly a distinct zone from --bg white (was #f7f8fa/#eef0f3, within ~3% luminance of
+     white -- panels barely read as separate surfaces from the page background). */
+  --panel-bg: #eef1f6;
+  --panel-bg-dark: #e2e7ef;
+  --panel-bg-tint: #fbfbfc;
   --muted: #666666;
   --link: #2563eb;
   --red: #dc2626;
   --red-bg: #fef2f2;
   --red-border: #fca5a5;
+  --warn: #b45309;
+  --warn-bg: #fffbeb;
+  --warn-border: #fcd34d;
 
   --text: #222222;
   --bg: #ffffff;
   --error: var(--red);
+  --text-on-dark: #ffffff;
+  --muted-on-dark: #b6c2d4;
 
-  font: 15px/1.4 system-ui, "Segoe UI", Roboto, sans-serif;
+  /* Elevation: shadows tinted toward slate (rgba(15,23,42,x)) rather than pure black --
+     the specific technique that makes shadows read as "designed" rather than a generic
+     drop-shadow default. UI review finding: dialogs (member picker, Save As, Open) had NO
+     shadow at all, just a border floating on a dim overlay; panels/shelves had a
+     near-invisible 0 1px 2px rgba(0,0,0,0.04). */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 4px 10px rgba(15, 23, 42, 0.1), 0 2px 4px rgba(15, 23, 42, 0.06);
+  --shadow-lg: 0 16px 32px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.1);
+  --focus-ring: 0 0 0 3px rgba(37, 99, 235, 0.25);
+
+  /* Radius scale (was an inconsistent, tight 3-8px range across buttons/inputs/panels/
+     dialogs -- a visibly rounder, softer shape language is a consistent marker of
+     contemporary SaaS UI vs. the older, tighter-radius look). */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  /* Type scale (was effectively 2-tier: 15px body text and 15px "headings" the same
+     size, 13px shelf/section titles actually SMALLER than body text, inverting
+     hierarchy). --fs-label is new: an uppercase, letter-spaced micro-label tier for
+     group/section titles (shelf headings, Properties section headings, crosstab corner
+     field-name labels), the same pattern Linear/Notion/Vercel use to separate "category
+     label" from "heading" from "body text". */
+  --fs-display: 20px;
+  --fs-heading: 16px;
+  --fs-label: 11px;
+  --fs-body: 15px;
+  --fs-caption: 12px;
+  --tracking-label: 0.06em;
+
+  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+  font-size: var(--fs-body);
+  line-height: 1.4;
   /* Light-only theme by design (matches the corporate style guide this palette is drawn
      from, which defines no dark variant) -- deliberately not "light dark", so the app
      stays light regardless of OS/browser dark-mode preference. */
@@ -64,13 +107,15 @@ button {
   font: inherit;
   padding: 8px 16px;
   border: 1px solid var(--primary, #2563eb);
-  border-radius: 6px;
+  border-radius: var(--radius-md, 10px);
   background: var(--primary, #2563eb);
   color: #ffffff;
   cursor: pointer;
   transition:
     background-color 0.15s ease,
-    border-color 0.15s ease;
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.1s ease;
 }
 
 button:hover:not(:disabled) {
@@ -119,7 +164,7 @@ textarea {
   font: inherit;
   padding: 7px 10px;
   border: 1px solid var(--border, #d1d5db);
-  border-radius: 4px;
+  border-radius: var(--radius-sm, 6px);
   background: var(--bg, #ffffff);
   color: var(--text, #222222);
 }
@@ -132,7 +177,7 @@ select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--primary, #2563eb);
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25);
+  box-shadow: var(--focus-ring, 0 0 0 3px rgba(37, 99, 235, 0.25));
 }
 
 input:disabled,
@@ -140,5 +185,16 @@ select:disabled,
 textarea:disabled {
   opacity: 0.6;
   cursor: not-allowed;
-  background: var(--panel-bg, #f7f8fa);
+  background: var(--panel-bg, #eef1f6);
+}
+
+/* UI review finding: checkboxes/radios (Totals/Suppression toggles, Auto-run, member-
+   picker mode/value controls) rendered as bare OS-default chrome, leaking whatever blue
+   the browser happens to default to instead of matching the token palette. accent-color
+   is broadly supported and needs no framework. */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--primary, #2563eb);
+  width: 15px;
+  height: 15px;
 }

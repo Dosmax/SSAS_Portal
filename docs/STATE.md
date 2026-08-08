@@ -421,6 +421,62 @@ project, before the "Security viability" gate can be considered closed.
   Ssas.IntegrationTests 240/242 (2 skipped, ADR-010), Api.IntegrationTests 87/87,
   Sql.IntegrationTests 27/27, `dotnet format --verify-no-changes` clean; confirmed against
   the real running app with Playwright (network-intercepted the actual filtered response).
+- **Comprehensive functional QA + visual modernization pass** (user-requested, not tied to
+  a numbered task): ran the `ux-reviewer` agent for a systematic functional test of every
+  area in `docs/ux/INTERACTIONS.md` (Model Explorer, query building, run/undo/redo,
+  crosstab, Context Filters, Save/Open, Export, panel collapse, edge states) and the
+  `ui-reviewer` agent for a bold visual-modernization proposal (the user's own words: "the
+  current design feels too plain"), both against the real running app with Playwright.
+  QA result: overwhelmingly clean -- almost every area confirmed working exactly as
+  documented, including several defensive-by-design behaviors (duplicate-add rejection,
+  invalid-drop rejection, keyboard equivalents for every drag). Two real findings: (1) a
+  structurally valid query result with genuinely zero matching rows/columns (e.g. a
+  Context Filter excluding all fact rows) rendered as a totally blank grid body with no
+  message, indistinguishable from a stuck query -- fixed with a "No results for the
+  current filters." placeholder in `CrosstabPanel`, using `rowFields.length > 0 &&
+  rowAxis.length === 0` (or the column equivalent) as the "genuinely empty, not just no
+  axis fields configured" signal. (2) The Suppress-zero-rows/columns toggle's effect was
+  inconclusive to the QA agent from live testing alone -- investigated directly: it IS
+  correctly implemented, just not where first expected (in
+  `SsasQueryResultTransformer.ApplySuppression`, a post-hoc client-adjacent filter over
+  the raw SSAS result, not in `SsasDaxCompiler`'s DAX generation) and IS covered by 10
+  passing dedicated tests (`Transform_ZeroRowSuppression_...`, etc.) -- no code change
+  needed, the QA agent's own scenario just didn't happen to produce a
+  genuinely-zero-with-at-least-one-real-zero row/column live. Also added a `title` tooltip
+  clarifying "blank" (missing entirely) vs "zero" (a genuine 0 present) on all 4
+  suppression checkboxes, since the distinction wasn't discoverable anywhere in the UI.
+
+  Visual modernization: added a full elevation scale (`--shadow-xs/sm/md/lg`, slate-tinted
+  rather than pure black), a radius scale (`--radius-xs/sm/md/lg/pill`), a 5-tier type
+  scale (`--fs-display/heading/label/body/caption`, with `--fs-label` a new uppercase/
+  letter-spaced micro-label tier for shelf/section titles and crosstab field-name corner
+  cells), new surface tokens (`--panel-bg`/`--panel-bg-dark` deepened from ~3% luminance
+  difference from white to a genuinely distinct tone; `--panel-bg-tint` new, for zebra
+  striping), and activated the two design tokens that existed but were applied nowhere
+  (`--navy` -> the product bar's new dark masthead background; `--accent` -> a new
+  metadata-status dot in the status bar, always paired with its existing text label, never
+  color-only). Applied: dark masthead + light workspace (the dominant modern SaaS toolbar
+  pattern); real shadows on every dialog (previously none at all, just a border on a dim
+  overlay) and on shelves/chips; Undo/Redo/Reset workspace/Refresh metadata demoted to the
+  existing `.button--secondary` style with glyph prefixes (↶ ↷ ⟲ ⟳), leaving Run Query/
+  Save/Save As/Open/Export as the visually primary toolbar actions; crosstab header band
+  now genuinely distinct from the body (panel-bg + heavier bottom border, was
+  indistinguishable white-on-white); zebra striping and row hover added to the crosstab
+  body (previously neither existed), both excluding subtotal/grand-total cells via `:not()`
+  -- exclusion, not a specificity race, is what keeps their own shading intact, avoiding
+  the same class of cascade bug this file has already documented and fixed twice; native
+  checkbox/radio `accent-color` tokenized (previously bare OS-default chrome, leaking
+  whatever blue the browser defaults to). Explicitly out of scope, per the UI reviewer's
+  own report: a dark-mode theme (the navy masthead is one dark band within an otherwise
+  intentionally light-only app, not a step toward a theme toggle), a full SVG icon system
+  (only 4 safe Unicode glyphs added, matching the app's existing glyph-only convention),
+  and further toolbar-button priority decisions beyond the unambiguous Undo/Redo/Reset
+  trio (a UX, not visual, call).
+  Verified: type-check/lint clean, frontend tests 213/213 (212 pre-existing + 1 new for
+  the empty-result message), real-browser visual + computed-style verification (header
+  band background/border, zebra tint on non-total rows, grand-total shading preserved
+  through hover, corner-label uppercase/letter-spacing, product-bar navy/white-text, shelf
+  shadow/radius all confirmed via Playwright against the real running app).
 - `TASK-0017` (hierarchy/level browsing and "Run Query" button): Users can now browse SSAS
   Tabular natural/user hierarchies and their levels in the Model Explorer tree (Table >
   Hierarchy > Level, a new tree depth added to existing Table > Column/Measure structure);

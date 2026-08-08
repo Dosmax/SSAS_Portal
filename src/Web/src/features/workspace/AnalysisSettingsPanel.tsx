@@ -102,7 +102,7 @@ export function AnalysisSettingsPanel(props: AnalysisSettingsPanelProps) {
 
       <section aria-labelledby={idPrefix + "-suppression-heading"}>
         <h3 id={idPrefix + "-suppression-heading"}>Suppression</h3>
-        <label>
+        <label title="Hides a row whose value is missing (no data at all) across every visible measure.">
           <input
             type="checkbox"
             checked={definition.suppression.blankRows}
@@ -110,7 +110,7 @@ export function AnalysisSettingsPanel(props: AnalysisSettingsPanelProps) {
           />
           Suppress blank rows
         </label>
-        <label>
+        <label title="Hides a column whose value is missing (no data at all) across every visible measure.">
           <input
             type="checkbox"
             checked={definition.suppression.blankColumns}
@@ -118,7 +118,7 @@ export function AnalysisSettingsPanel(props: AnalysisSettingsPanelProps) {
           />
           Suppress blank columns
         </label>
-        <label>
+        <label title="Hides a row that is blank or exactly 0 across every visible measure, with at least one measure genuinely 0 (not just blank).">
           <input
             type="checkbox"
             checked={definition.suppression.zeroRows}
@@ -126,7 +126,7 @@ export function AnalysisSettingsPanel(props: AnalysisSettingsPanelProps) {
           />
           Suppress zero rows
         </label>
-        <label>
+        <label title="Hides a column that is blank or exactly 0 across every visible measure, with at least one measure genuinely 0 (not just blank).">
           <input
             type="checkbox"
             checked={definition.suppression.zeroColumns}

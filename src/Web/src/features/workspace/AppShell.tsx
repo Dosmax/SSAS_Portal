@@ -410,21 +410,22 @@ export function AppShell() {
       </header>
 
       <div className="app-shell__toolbar" role="toolbar" aria-label="Command toolbar">
-        <button type="button" onClick={history.undo} disabled={!history.canUndo}>
-          Undo
+        <button type="button" className="button--secondary" onClick={history.undo} disabled={!history.canUndo}>
+          <span aria-hidden="true">↶</span> Undo
         </button>
-        <button type="button" onClick={history.redo} disabled={!history.canRedo}>
-          Redo
+        <button type="button" className="button--secondary" onClick={history.redo} disabled={!history.canRedo}>
+          <span aria-hidden="true">↷</span> Redo
         </button>
         <button
           type="button"
+          className="button--secondary"
           onClick={() => history.dispatchCommand({ type: "ResetWorkspace" })}
           disabled={isEmptyDefinition}
         >
-          Reset workspace
+          <span aria-hidden="true">⟲</span> Reset workspace
         </button>
-        <button type="button" onClick={metadata.refresh} disabled={!selectedId}>
-          Refresh metadata
+        <button type="button" className="button--secondary" onClick={metadata.refresh} disabled={!selectedId}>
+          <span aria-hidden="true">⟳</span> Refresh metadata
         </button>
         <button
           type="button"
@@ -604,7 +605,20 @@ export function AppShell() {
 
       <footer className="app-shell__status-bar">
         <span>{selectedConnection ? selectedConnection.displayName : "No connection selected"}</span>
-        <span>Metadata: {metadata.status}</span>
+        <span>
+          <span
+            aria-hidden="true"
+            className={
+              "app-shell__status-dot" +
+              (metadata.status === "ready"
+                ? " app-shell__status-dot--ok"
+                : metadata.status === "error" || metadata.status === "stale"
+                  ? " app-shell__status-dot--error"
+                  : "")
+            }
+          />{" "}
+          Metadata: {metadata.status}
+        </span>
         <span role="status" aria-live="polite" className="app-shell__live-region">
           {message}
         </span>
@@ -660,6 +674,16 @@ function CrosstabPanel(props: {
     )
   }
 
+  // A structurally valid result with genuinely zero matching rows/columns (e.g. every
+  // fact row excluded by the current Context Filters) rendered as just the sticky header
+  // rows with a totally blank body -- indistinguishable from a stuck/broken query, since
+  // "rowAxis"/"columnAxis" both fall back to an empty array whenever that axis simply has
+  // no fields configured too (the normal case for e.g. a measures-only query), only an
+  // axis that DOES have fields but returned no members signals a genuinely empty result.
+  const isEmptyResult =
+    (query.result.rowFields.length > 0 && query.result.rowAxis.length === 0) ||
+    (query.result.columnFields.length > 0 && query.result.columnAxis.length === 0)
+
   return (
     <div className="crosstab-panel">
       {query.status === "refreshing" && (
@@ -673,7 +697,13 @@ function CrosstabPanel(props: {
           {query.correlationId ? ` (correlation id: ${query.correlationId})` : ""}
         </p>
       )}
-      <CrosstabGrid result={query.result} drill={drill} onDrillDown={onDrillDown} onDrillUp={onDrillUp} />
+      {isEmptyResult ? (
+        <div className="crosstab-placeholder" role="status">
+          No results for the current filters.
+        </div>
+      ) : (
+        <CrosstabGrid result={query.result} drill={drill} onDrillDown={onDrillDown} onDrillUp={onDrillUp} />
+      )}
     </div>
   )
 }

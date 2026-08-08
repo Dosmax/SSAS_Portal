@@ -9,7 +9,7 @@
   min-height: 0;
   overflow: auto;
   border: 1px solid var(--border, #d1d5db);
-  border-radius: 4px;
+  border-radius: var(--radius-sm, 6px);
   /* Classic (non-overlay) scrollbars -- the Windows default, e.g. Edge -- otherwise
      render on top of the last column/row instead of reserving their own space, covering
      the last column's resize handle (and clipping content) whenever the grid actually
@@ -44,20 +44,24 @@
 .crosstab-grid td {
   border-right: 1px solid var(--border, #d1d5db);
   border-bottom: 1px solid var(--border, #d1d5db);
-  padding: 4px 8px;
+  padding: 5px 10px;
   white-space: nowrap;
   background: var(--bg, #ffffff);
 }
 
 /* Header rows (column field labels + measure header row) stick to the top of the
    scrollable viewport. Each <th> also sets an inline `top` offset (stacked header
-   rows), so this rule only needs to establish stickiness/z-index. */
+   rows), so this rule only needs to establish stickiness/z-index. A distinct panel-tint
+   background + heavier bottom border gives the header band real visual weight -- it
+   previously matched the body's own white background, distinguished only by
+   font-weight: 600 (UI review finding). */
 .crosstab-grid thead th {
   position: sticky;
   z-index: 2;
-  font-weight: 600;
+  font-weight: 700;
   text-align: left;
-  background: var(--bg, #ffffff);
+  background: var(--panel-bg, #eef1f6);
+  border-bottom: 2px solid var(--border, #d1d5db);
 }
 
 /* Row header column(s) stick to the left of the scrollable viewport. Each <th> also
@@ -94,6 +98,15 @@
   box-sizing: border-box;
   overflow: hidden;
   text-overflow: ellipsis;
+  /* Micro-label treatment for field-name labels ("Calendar Year", "Product Category
+     Name") -- visually distinct from the real value headers ("2020", "Internet Total
+     Sales") beside them, same uppercase/letter-spaced tier used for shelf/section titles
+     elsewhere in the app. */
+  font-size: var(--fs-label, 11px);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-label, 0.06em);
+  color: var(--muted, #666666);
 }
 
 .crosstab-grid__column-header,
@@ -143,6 +156,23 @@
   color: var(--muted, #666666);
 }
 
+/* Zebra striping + row hover (UI review finding: the grid had neither -- no zebra, no
+   :hover rule anywhere -- reading as a bare HTML <table> rather than a modern data grid).
+   :not() exclusion, not specificity, is what keeps subtotal/grand-total shading intact:
+   an excluded cell simply never matches these selectors at all, so there is no cascade
+   fight with the subtotal/grand-total rules below regardless of selector specificity --
+   the same class of bug this file has already documented twice is avoided by construction
+   here, not by winning a specificity race. */
+.crosstab-grid tbody tr:nth-child(even) > td:not(.crosstab-grid__cell--subtotal):not(.crosstab-grid__cell--grand-total),
+.crosstab-grid tbody tr:nth-child(even) > th.crosstab-grid__row-header:not(.crosstab-grid__row-header--subtotal):not(.crosstab-grid__row-header--grand-total) {
+  background: var(--panel-bg-tint, #fbfbfc);
+}
+
+.crosstab-grid tbody tr:hover > td:not(.crosstab-grid__cell--subtotal):not(.crosstab-grid__cell--grand-total),
+.crosstab-grid tbody tr:hover > th.crosstab-grid__row-header:not(.crosstab-grid__row-header--subtotal):not(.crosstab-grid__row-header--grand-total) {
+  background: var(--panel-bg-dark, #e2e7ef);
+}
+
 /* Specificity, not just the property value, matters here -- same class of bug as the
    ".crosstab-grid thead th.crosstab-grid__corner" fix above (see its comment). A plain
    ".crosstab-grid__row-header--subtotal { background }" (0,1,0) loses the cascade to
@@ -179,7 +209,7 @@
 
 .crosstab-grid__drill-toggle {
   border: 1px solid var(--border, #d1d5db);
-  border-radius: 3px;
+  border-radius: var(--radius-xs, 4px);
   background: var(--bg, #ffffff);
   color: var(--text, #222222);
   width: 16px;

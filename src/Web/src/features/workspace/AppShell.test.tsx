@@ -308,6 +308,35 @@ describe("AppShell", () => {
     expect(screen.getByRole("heading", { name: "Totals" })).toBeInTheDocument()
   })
 
+  // QA finding: a structurally valid result with genuinely zero matching rows (e.g. every
+  // fact row excluded by the active Context Filters) rendered as just the sticky header
+  // rows with a totally blank body -- indistinguishable from a stuck/broken query.
+  it("shows a 'No results' message instead of a blank grid when the query result has a row field but zero matching rows", async () => {
+    mockedGetConnections.mockResolvedValue([connection("model-1")])
+    mockedGetModelMetadata.mockResolvedValue(metadata("model-1"))
+    mockedRunQuery.mockResolvedValue({ ...queryResult("model-1"), rowAxis: [], cells: [] })
+    const user = userEvent.setup()
+
+    render(<AppShell />)
+    await waitFor(() => expect(screen.getByRole("treeitem", { name: /Date/ })).toBeInTheDocument())
+
+    const dateNode = screen.getByRole("treeitem", { name: /Date/ })
+    dateNode.focus()
+    await user.keyboard("{Enter}")
+    const calendarYear = await screen.findByRole("treeitem", { name: /CalendarYear, column, Date/ })
+    calendarYear.focus()
+    await user.keyboard("{Enter}")
+
+    await user.click(screen.getByRole("treeitem", { name: /Sales/ }))
+    const amount = await screen.findByRole("treeitem", { name: /Amount, measure, Sales/ })
+    amount.focus()
+    await user.keyboard("{Enter}")
+
+    await waitFor(() => expect(mockedRunQuery).toHaveBeenCalled())
+    expect(await screen.findByText("No results for the current filters.")).toBeInTheDocument()
+    expect(screen.queryByRole("group", { name: "Crosstab result grid" })).not.toBeInTheDocument()
+  })
+
   it("opens the member picker from a Context Filters chip, applies a selection, and shows the filter summary", async () => {
     mockedGetConnections.mockResolvedValue([connection("model-1")])
     mockedGetModelMetadata.mockResolvedValue(metadata("model-1"))
