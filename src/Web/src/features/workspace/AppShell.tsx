@@ -853,6 +853,18 @@ function CrosstabPanel(props: {
           {query.correlationId ? ` (correlation id: ${query.correlationId})` : ""}
         </p>
       )}
+      {/* Server-side warnings (row-axis/source-row/rendered-cell truncation, rows or
+          columns hidden by suppression). The backend has always produced these on
+          QueryResult.warnings, but nothing rendered them, so a result silently truncated
+          at the configured axis limit looked exactly like a complete one -- the user saw
+          fewer rows than the model actually has with no indication why. */}
+      {query.result.warnings.length > 0 && (
+        <div role="status" className="crosstab-panel__banner crosstab-panel__banner--warning">
+          {query.result.warnings.map((warning) => (
+            <p key={warning}>{warning}</p>
+          ))}
+        </div>
+      )}
       {isEmptyResult ? (
         <div className="crosstab-placeholder" role="status">
           No results for the current filters.

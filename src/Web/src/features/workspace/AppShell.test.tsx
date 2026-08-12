@@ -746,3 +746,51 @@ describe("AppShell multi-selection insertion", () => {
     expect(screen.queryByRole("list", { name: "Measures" })).not.toBeInTheDocument()
   })
 })
+
+// Server-side result warnings (axis/source-row/cell truncation, suppression) must reach
+// the user: a result silently truncated at the configured limit is indistinguishable from
+// a complete one otherwise. Contract: docs/architecture/BACKEND.md "Initial defaults".
+describe("AppShell result warnings", () => {
+  it("shows every warning the query result carries, without hiding the grid", async () => {
+    mockedGetConnections.mockResolvedValue([connection("model-1")])
+    mockedGetModelMetadata.mockResolvedValue(metadata("model-1"))
+    mockedRunQuery.mockResolvedValue({
+      ...queryResult("model-1"),
+      warnings: [
+        "Row axis truncated to 250 members (configured limit).",
+        "Some rows were hidden by the active blank/zero row suppression settings.",
+      ],
+    })
+    const user = userEvent.setup()
+
+    render(<AppShell />)
+    await waitFor(() => expect(screen.getByRole("treeitem", { name: /Date/ })).toBeInTheDocument())
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    await user.click(screen.getByRole("treeitem", { name: /^Sales$/ }))
+    await user.dblClick(screen.getByRole("treeitem", { name: /CalendarYear, column/ }))
+    await user.dblClick(screen.getByRole("treeitem", { name: /Amount, measure/ }))
+
+    await waitFor(() => expect(screen.getByRole("group", { name: "Crosstab result grid" })).toBeInTheDocument())
+    expect(screen.getByText("Row axis truncated to 250 members (configured limit).")).toBeInTheDocument()
+    expect(
+      screen.getByText("Some rows were hidden by the active blank/zero row suppression settings."),
+    ).toBeInTheDocument()
+  })
+
+  it("renders no warning banner when the result carries none", async () => {
+    mockedGetConnections.mockResolvedValue([connection("model-1")])
+    mockedGetModelMetadata.mockResolvedValue(metadata("model-1"))
+    mockedRunQuery.mockResolvedValue(queryResult("model-1"))
+    const user = userEvent.setup()
+
+    render(<AppShell />)
+    await waitFor(() => expect(screen.getByRole("treeitem", { name: /Date/ })).toBeInTheDocument())
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    await user.click(screen.getByRole("treeitem", { name: /^Sales$/ }))
+    await user.dblClick(screen.getByRole("treeitem", { name: /CalendarYear, column/ }))
+    await user.dblClick(screen.getByRole("treeitem", { name: /Amount, measure/ }))
+
+    await waitFor(() => expect(screen.getByRole("group", { name: "Crosstab result grid" })).toBeInTheDocument())
+    expect(document.querySelector(".crosstab-panel__banner--warning")).toBeNull()
+  })
+})

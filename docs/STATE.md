@@ -549,6 +549,29 @@ project, before the "Security viability" gate can be considered closed.
   carrier: every row's aria-label still names its kind. Verified: type-check/lint clean,
   231/231 frontend tests (+4 for the kind filter), real-browser computed-style checks and
   screenshots against local SSAS.
+- Silently truncated results fixed (found while answering a user question about row
+  limits). The backend has always produced `QueryResult.warnings` for axis truncation
+  (`MaxVisibleAxisItems`, default 250), source-row truncation (`MaxSourceRows`, 50k),
+  rendered-cell truncation (`MaxRenderedCells`, 100k), and suppression-hidden rows/columns,
+  and `warnings: string[]` existed on the frontend type — but NOTHING rendered it, so a
+  result cut at 250 members looked identical to a complete one. Reproduced live: a
+  4-field Geography row axis returned `rowAxisCount: 250`, `truncatedByRowLimit: true`,
+  warning "Row axis truncated to 250 members (configured limit)", none of it visible.
+  `CrosstabPanel` now renders every warning as an amber advisory banner above the grid
+  (advisory, not the red error treatment — the result is usable, just not the whole
+  picture). Also removed a duplicated font-family declaration: `.app-shell`'s `font:`
+  shorthand restated an older stack and silently pinned the shell to it, so `index.css`
+  `:root` is now the single source of truth for the family and `.app-shell` sets only
+  metrics. Related finding, NOT changed: `QueryLimits.DefaultVisibleAxisItems` (50) is
+  dead config — declared and present in appsettings but read nowhere; only
+  `MaxVisibleAxisItems` is enforced. Confirmed at the same time that totals are correct as
+  built: SSAS returns the Grand Total row inside the SAME query (`ROLLUPADDISSUBTOTAL`
+  in `SsasDaxCompiler`, arriving as `cells[0]` with `isGrandTotal: true`) evaluated over
+  the FULL row set, so it stays right even when the displayed rows are truncated; and a
+  "no column totals" report was correct behavior, since an empty Columns shelf leaves a
+  single measure column with nothing to total across. Verified: type-check/lint clean,
+  233/233 frontend tests (+2), real-browser check showing the banner and a Grand Total of
+  60,398 over all rows while only 250 were listed.
 - `TASK-0017` (hierarchy/level browsing and "Run Query" button): Users can now browse SSAS
   Tabular natural/user hierarchies and their levels in the Model Explorer tree (Table >
   Hierarchy > Level, a new tree depth added to existing Table > Column/Measure structure);

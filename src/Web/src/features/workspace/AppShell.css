@@ -13,11 +13,12 @@
   height: 100svh;
   width: 100%;
   box-sizing: border-box;
-  font:
-    var(--fs-body, 13.5px) / 1.45 "Inter",
-    "Segoe UI",
-    system-ui,
-    sans-serif;
+  /* Deliberately does NOT restate the font family: index.css ":root" is the single source
+     of truth for it, and the `font:` shorthand that used to live here silently pinned an
+     older stack, so the shell kept rendering the previous face after the root stack was
+     updated. Only the metrics are set here, and both come from tokens. */
+  font-size: var(--fs-body, 13.5px);
+  line-height: 1.45;
 }
 
 /* Navy masthead (design-system rule): gradient navy-800 -> navy-900, brand mark tile in
@@ -765,6 +766,22 @@
   background: var(--red-bg, #fbeeed);
   color: var(--red, #b3352c);
   border-left: 3px solid var(--red, #b3352c);
+}
+
+/* Truncation / suppression notices: the result IS usable, it is just not the whole
+   picture, so this is amber-advisory rather than the red error treatment. */
+.crosstab-panel__banner--warning {
+  background: var(--warn-bg, #fffbeb);
+  color: var(--warn, #b45309);
+  border-left: 3px solid var(--warn-border, #fcd34d);
+}
+
+.crosstab-panel__banner--warning p {
+  margin: 0;
+}
+
+.crosstab-panel__banner--warning p + p {
+  margin-top: 4px;
 }
 
 .app-shell__properties {
