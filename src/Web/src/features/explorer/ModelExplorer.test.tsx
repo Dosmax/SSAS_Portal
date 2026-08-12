@@ -833,3 +833,258 @@ describe("ModelExplorer hierarchy and level browsing", () => {
     expect(results).toHaveNoViolations()
   })
 })
+
+// Multi-selection (Ctrl/Cmd+click, Shift+click range, Space, Shift+Arrow) and batch drag.
+// Contract: docs/ux/INTERACTIONS.md "Model Explorer".
+describe("ModelExplorer multi-selection", () => {
+  function metadataWithFourColumns(): ModelMetadata {
+    return {
+      modelId: "model-1",
+      cubeName: "Model",
+      retrievedAtUtc: "2026-08-02T00:00:00Z",
+      tables: [
+        {
+          name: "Geography",
+          isVisible: true,
+          columns: [
+            { name: "City", dataType: "String", isVisible: true },
+            { name: "Country", dataType: "String", isVisible: true },
+            { name: "PostalCode", dataType: "String", isVisible: true },
+            { name: "Region", dataType: "String", isVisible: true },
+          ],
+          measures: [],
+        },
+      ],
+    }
+  }
+
+  async function renderTree(props?: Partial<React.ComponentProps<typeof ModelExplorer>>) {
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithFourColumns())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+        {...props}
+      />,
+    )
+    await user.click(screen.getByRole("treeitem", { name: /^Geography$/ }))
+    return { user }
+  }
+
+  const leafNamed = (name: string) => screen.getByRole("treeitem", { name: new RegExp(`^${name}, column`) })
+
+  it("Ctrl+click adds a second row to the selection instead of replacing it", async () => {
+    const { user } = await renderTree()
+
+    await user.click(leafNamed("City"))
+    await user.keyboard("{Control>}")
+    await user.click(leafNamed("PostalCode"))
+    await user.keyboard("{/Control}")
+
+    expect(leafNamed("City")).toHaveAttribute("aria-selected", "true")
+    expect(leafNamed("PostalCode")).toHaveAttribute("aria-selected", "true")
+    expect(leafNamed("Country")).toHaveAttribute("aria-selected", "false")
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected")
+  })
+
+  it("Shift+click selects the whole contiguous range between the anchor and the clicked row", async () => {
+    const { user } = await renderTree()
+
+    await user.click(leafNamed("City"))
+    await user.keyboard("{Shift>}")
+    await user.click(leafNamed("PostalCode"))
+    await user.keyboard("{/Shift}")
+
+    // City -> Country -> PostalCode inclusive; Region is past the range.
+    expect(leafNamed("City")).toHaveAttribute("aria-selected", "true")
+    expect(leafNamed("Country")).toHaveAttribute("aria-selected", "true")
+    expect(leafNamed("PostalCode")).toHaveAttribute("aria-selected", "true")
+    expect(leafNamed("Region")).toHaveAttribute("aria-selected", "false")
+    expect(screen.getByRole("status")).toHaveTextContent("3 selected")
+  })
+
+  it("a plain click after a multi-selection collapses it back to the single clicked row", async () => {
+    const { user } = await renderTree()
+
+    await user.click(leafNamed("City"))
+    await user.keyboard("{Control>}")
+    await user.click(leafNamed("Country"))
+    await user.keyboard("{/Control}")
+    await user.click(leafNamed("Region"))
+
+    expect(leafNamed("City")).toHaveAttribute("aria-selected", "false")
+    expect(leafNamed("Country")).toHaveAttribute("aria-selected", "false")
+    expect(leafNamed("Region")).toHaveAttribute("aria-selected", "true")
+  })
+
+  it("Space toggles selection and Escape clears it (keyboard equivalent of Ctrl+click)", async () => {
+    const { user } = await renderTree()
+
+    leafNamed("City").focus()
+    await user.keyboard(" ")
+    leafNamed("Country").focus()
+    await user.keyboard(" ")
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected")
+
+    // Space again on an already-selected row removes it.
+    await user.keyboard(" ")
+    expect(screen.getByRole("status")).toHaveTextContent("1 selected")
+    expect(leafNamed("Country")).toHaveAttribute("aria-selected", "false")
+
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+    expect(leafNamed("City")).toHaveAttribute("aria-selected", "false")
+  })
+
+  it("Shift+ArrowDown extends the selection while moving focus (keyboard range)", async () => {
+    const { user } = await renderTree()
+
+    leafNamed("City").focus()
+    await user.keyboard("{Shift>}{ArrowDown}{/Shift}")
+
+    expect(leafNamed("City")).toHaveAttribute("aria-selected", "true")
+    expect(leafNamed("Country")).toHaveAttribute("aria-selected", "true")
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected")
+  })
+
+  it("the selection bar's Add inserts every selected object in one call, at each object's default axis", async () => {
+    const onInsertMany = vi.fn()
+    const { user } = await renderTree({ onInsertMany })
+
+    await user.click(leafNamed("City"))
+    await user.keyboard("{Control>}")
+    await user.click(leafNamed("Region"))
+    await user.keyboard("{/Control}")
+    await user.click(screen.getByRole("button", { name: "Add" }))
+
+    expect(onInsertMany).toHaveBeenCalledTimes(1)
+    expect(onInsertMany).toHaveBeenCalledWith([
+      { axis: "rows", objectId: "column::Geography::City" },
+      { axis: "rows", objectId: "column::Geography::Region" },
+    ])
+    // Acting on the selection clears it, so the same batch cannot be added twice by accident.
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  })
+
+  it("dragging a row that is part of a multi-selection carries the whole selection on the batch MIME type", async () => {
+    const { user } = await renderTree()
+
+    await user.click(leafNamed("City"))
+    await user.keyboard("{Control>}")
+    await user.click(leafNamed("Region"))
+    await user.keyboard("{/Control}")
+
+    const setData = vi.fn()
+    fireEvent.dragStart(leafNamed("City"), { dataTransfer: { setData, effectAllowed: "" } })
+
+    // The single-item payload is still written, so a drop target that only understands
+    // the single format keeps working.
+    expect(setData).toHaveBeenCalledWith(
+      "application/x-ssas-object",
+      JSON.stringify({ objectId: "column::Geography::City", kind: "column" }),
+    )
+    expect(setData).toHaveBeenCalledWith(
+      "application/x-ssas-object-batch",
+      JSON.stringify([
+        { objectId: "column::Geography::City", kind: "column" },
+        { objectId: "column::Geography::Region", kind: "column" },
+      ]),
+    )
+  })
+
+  it("dragging a row OUTSIDE the current selection drops only that row, and makes it the selection", async () => {
+    const { user } = await renderTree()
+
+    await user.click(leafNamed("City"))
+    await user.keyboard("{Control>}")
+    await user.click(leafNamed("Country"))
+    await user.keyboard("{/Control}")
+
+    const setData = vi.fn()
+    fireEvent.dragStart(leafNamed("Region"), { dataTransfer: { setData, effectAllowed: "" } })
+
+    expect(setData).toHaveBeenCalledTimes(1)
+    expect(setData).toHaveBeenCalledWith(
+      "application/x-ssas-object",
+      JSON.stringify({ objectId: "column::Geography::Region", kind: "column" }),
+    )
+    expect(leafNamed("Region")).toHaveAttribute("aria-selected", "true")
+    expect(leafNamed("City")).toHaveAttribute("aria-selected", "false")
+  })
+
+  it("collapsing a table drops its now-hidden rows from the selection", async () => {
+    const { user } = await renderTree()
+
+    await user.click(leafNamed("City"))
+    await user.keyboard("{Control>}")
+    await user.click(leafNamed("Country"))
+    await user.keyboard("{/Control}")
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected")
+
+    await user.click(screen.getByRole("treeitem", { name: /^Geography$/ }))
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  })
+})
+
+describe("ModelExplorer member multi-selection", () => {
+  it("Shift+click over member values selects the range and adds them all in one call", async () => {
+    mockedSearchMembers.mockResolvedValue({
+      dataType: "string",
+      members: [
+        { key: "AU", caption: "AU" },
+        { key: "CA", caption: "CA" },
+        { key: "DE", caption: "DE" },
+        { key: "FR", caption: "FR" },
+      ],
+      hasMore: false,
+    })
+    const onInsertMembers = vi.fn()
+    const user = userEvent.setup()
+    const index = buildExplorerIndex(metadataWithOneTable())
+    render(
+      <ModelExplorer
+        index={index}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+        onInsertMembers={onInsertMembers}
+      />,
+    )
+    await user.click(screen.getByRole("treeitem", { name: /Geography/ }))
+    await user.click(screen.getByRole("button", { name: /Expand City values/ }))
+    await screen.findByRole("treeitem", { name: /^AU/ })
+
+    await user.click(screen.getByRole("treeitem", { name: /^AU/ }))
+    await user.keyboard("{Shift>}")
+    await user.click(screen.getByRole("treeitem", { name: /^DE/ }))
+    await user.keyboard("{/Shift}")
+
+    expect(screen.getByRole("status")).toHaveTextContent("3 selected")
+    await user.click(screen.getByRole("button", { name: "Add to Context Filters" }))
+
+    expect(onInsertMembers).toHaveBeenCalledTimes(1)
+    expect(onInsertMembers).toHaveBeenCalledWith(
+      "column::Geography::City",
+      [
+        { key: "AU", caption: "AU" },
+        { key: "CA", caption: "CA" },
+        { key: "DE", caption: "DE" },
+      ],
+      "string",
+    )
+  })
+})

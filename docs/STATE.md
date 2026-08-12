@@ -506,6 +506,32 @@ project, before the "Security viability" gate can be considered closed.
   Query/switch/measure-pill, navy field pill/Export, canvas workspace, white panels,
   11px-uppercase panel titles, status bar navy-deep) and 3 screenshots including a real
   populated crosstab (Calendar Year × Internet Total Sales against local SSAS).
+- Model Explorer multi-selection (user request: "só dá pra arrastar 1 por 1"): Ctrl/Cmd+click
+  toggles, Shift+click selects a contiguous range, plain click collapses to one; keyboard
+  parity is Space/Shift+Arrow/Escape (project rule: every drag action needs a keyboard
+  equivalent). Selection is homogeneous by family (objects vs member values) so a drop is
+  never ambiguous, and is pruned whenever rows leave the tree. Dragging a selected row
+  carries the whole selection on NEW batch MIME types
+  (`application/x-ssas-object-batch`, `application/x-ssas-member-batch`) written alongside
+  the existing single-item payloads, so every pre-existing drop path keeps working
+  untouched. A selection action bar gives the same action without a pointer. Core state
+  change: `historyStore` gained `dispatchCommands` (an `apply-many` reducer action) so a
+  multi-object gesture is ONE undo step instead of N — a 6-field drop no longer burns 6 of
+  the 20 history slots — with per-command validation preserved (rejected commands are
+  skipped, `lastAppliedCount` lets AppShell announce "4 items added, 1 skipped" honestly).
+  Also added `gestureId`, a monotonic per-gesture counter the announcement effects key on,
+  so per-gesture context can never leak into a later gesture and a repeated identical
+  failure announces twice instead of being swallowed as "unchanged". Bug found by the new
+  tests and fixed: a multi-value drag onto Rows/Columns/Measures fell through every branch
+  of `Shelf.handleDrop` and was silently ignored, where a single-value drag correctly
+  reported why it was refused — the axis check now happens before payload selection, since
+  the rule is identical for both. Nothing here hardcodes table/column names: selection keys,
+  drag payloads, and batch inserts are all objectIds resolved through the live model's
+  `ObjectAuthorization`, so a different model works unchanged (names appear only in test
+  fixtures). Verified: type-check/lint clean, 227/227 frontend tests (213 pre-existing + 14
+  new), and a real-browser Playwright run against local SSAS — Ctrl+click 3, Shift+click
+  range 5, "Add" produced 5 Rows chips with a "5 items added." announcement, and ONE Undo
+  cleared all 5.
 - `TASK-0017` (hierarchy/level browsing and "Run Query" button): Users can now browse SSAS
   Tabular natural/user hierarchies and their levels in the Model Explorer tree (Table >
   Hierarchy > Level, a new tree depth added to existing Table > Column/Measure structure);

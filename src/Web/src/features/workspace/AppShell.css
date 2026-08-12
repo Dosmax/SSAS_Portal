@@ -329,6 +329,39 @@
   padding-inline-start: 20px;
 }
 
+/* Multi-selection (Ctrl/Cmd+click, Shift+click range, Space). Teal tint + a left accent
+   strip so a selected row reads as picked even where the row also carries hover styling. */
+.model-explorer__row--selected {
+  background: var(--primary-soft, #e2f2f3);
+  box-shadow: inset 3px 0 0 var(--primary, #0e8388);
+}
+
+.model-explorer__selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--primary, #0e8388);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--primary-soft, #e2f2f3);
+}
+
+.model-explorer__selection-count {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-label, 0.1em);
+  color: var(--primary, #0e8388);
+  margin-right: auto;
+}
+
+.model-explorer__selection-bar button {
+  font-size: 12px;
+  padding: 4px 10px;
+}
+
 /* TASK-0017: a hierarchy group header sits at the same depth as a column/measure leaf; a
    level leaf sits one level deeper (mirrors the member-row indent below), and its own
    member rows (a shared .model-explorer__row--member) already indent further still. */

@@ -401,3 +401,112 @@ describe("AxisShelves", () => {
     expect(onInvalidDrop).toHaveBeenCalledWith("Values can only be dropped on Context Filters.")
   })
 })
+
+// Batch drops from a Model Explorer multi-selection. The batch payload is written
+// ALONGSIDE the single-item one, so these assert the batch wins when both are present.
+describe("AxisShelves batch drops", () => {
+  const describe_ = (objectId: string) => ({
+    objectId,
+    kind: "column" as const,
+    caption: objectId.split("::").pop() ?? objectId,
+    tableName: "Geography",
+    dataType: "string",
+  })
+
+  it("a multi-object drop calls onAddMany once with every dragged objectId", () => {
+    const onAddMany = vi.fn()
+    render(
+      <AxisShelves
+        definition={createEmptyDefinition("model-1")}
+        describe={describe_}
+        dispatchCommand={noop}
+        replaceTarget={null}
+        onArmReplace={noop}
+        onCancelReplace={noop}
+        onInvalidDrop={noop}
+        onAddMany={onAddMany}
+      />,
+    )
+    const rowsShelf = screen.getByText("Rows").closest(".shelf") as HTMLElement
+    const batch = JSON.stringify([
+      { objectId: "column::Geography::City", kind: "column" },
+      { objectId: "column::Geography::Region", kind: "column" },
+    ])
+    const single = JSON.stringify({ objectId: "column::Geography::City", kind: "column" })
+    fireEvent.drop(rowsShelf, {
+      dataTransfer: {
+        getData: (type: string) =>
+          type === "application/x-ssas-object-batch" ? batch : type === "application/x-ssas-object" ? single : "",
+      },
+    })
+
+    expect(onAddMany).toHaveBeenCalledTimes(1)
+    expect(onAddMany).toHaveBeenCalledWith("rows", ["column::Geography::City", "column::Geography::Region"])
+  })
+
+  it("a multi-member drop on Context Filters calls onAddMembers once with every value", () => {
+    const onAddMembers = vi.fn()
+    render(
+      <AxisShelves
+        definition={createEmptyDefinition("model-1")}
+        describe={describe_}
+        dispatchCommand={noop}
+        replaceTarget={null}
+        onArmReplace={noop}
+        onCancelReplace={noop}
+        onInvalidDrop={noop}
+        onAddMembers={onAddMembers}
+      />,
+    )
+    const filtersShelf = screen.getByText("Context Filters").closest(".shelf") as HTMLElement
+    const batch = JSON.stringify({
+      objectId: "column::Geography::Country",
+      members: [
+        { key: "AU", caption: "AU" },
+        { key: "CA", caption: "CA" },
+      ],
+      dataType: "string",
+    })
+    fireEvent.drop(filtersShelf, {
+      dataTransfer: { getData: (type: string) => (type === "application/x-ssas-member-batch" ? batch : "") },
+    })
+
+    expect(onAddMembers).toHaveBeenCalledWith(
+      "column::Geography::Country",
+      [
+        { key: "AU", caption: "AU" },
+        { key: "CA", caption: "CA" },
+      ],
+      "string",
+    )
+  })
+
+  it("a multi-member drop on a non-filters shelf is rejected, exactly like a single member drop", () => {
+    const onAddMembers = vi.fn()
+    const onInvalidDrop = vi.fn()
+    render(
+      <AxisShelves
+        definition={createEmptyDefinition("model-1")}
+        describe={describe_}
+        dispatchCommand={noop}
+        replaceTarget={null}
+        onArmReplace={noop}
+        onCancelReplace={noop}
+        onInvalidDrop={onInvalidDrop}
+        onAddMembers={onAddMembers}
+      />,
+    )
+    const rowsShelf = screen.getByText("Rows").closest(".shelf") as HTMLElement
+    const batch = JSON.stringify({
+      objectId: "column::Geography::Country",
+      members: [{ key: "AU", caption: "AU" }],
+      dataType: "string",
+    })
+    fireEvent.drop(rowsShelf, {
+      dataTransfer: { getData: (type: string) => (type === "application/x-ssas-member-batch" ? batch : "") },
+    })
+
+    expect(onAddMembers).not.toHaveBeenCalled()
+    expect(onInvalidDrop).toHaveBeenCalledWith("Values can only be dropped on Context Filters.")
+  })
+})

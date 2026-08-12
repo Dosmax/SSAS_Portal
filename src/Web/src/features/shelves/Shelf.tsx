@@ -21,6 +21,20 @@ export interface ExplorerMemberDragPayload {
   readonly dataType: string
 }
 
+// Multi-selection drags (Model Explorer Ctrl/Shift+click). Written ALONGSIDE the
+// single-item payloads above, never instead of them, so a drop handler that only knows
+// the single format still receives the row actually under the pointer.
+export interface ExplorerBatchDragPayload {
+  readonly objectId: string
+  readonly kind: string
+}
+
+export interface ExplorerMemberBatchDragPayload {
+  readonly objectId: string
+  readonly members: readonly MemberValue[]
+  readonly dataType: string
+}
+
 export interface ShelfDragPayload {
   readonly objectId: string
   readonly fromAxis: AxisName
@@ -41,6 +55,10 @@ export interface ShelfProps {
   readonly onArmReplace: (objectId: string) => void
   readonly onCancelReplace: () => void
   readonly onInvalidDrop: (reason: string) => void
+  // Batch equivalents of onAdd/onAddMember for a multi-selection drag. Optional: without
+  // them a batch drop degrades to adding just the row under the pointer, never nothing.
+  readonly onAddMany?: (objectIds: readonly string[]) => void
+  readonly onAddMembers?: (objectId: string, members: readonly MemberValue[], dataType: string) => void
   // Only meaningful for the filters axis; Shelf passes it straight through per chip.
   readonly onEditFilter?: (objectId: string) => void
   // Handles a dragged member (docs/ux/INTERACTIONS.md "Selecting a member adds the
@@ -54,6 +72,8 @@ export interface ShelfProps {
 const EXPLORER_MIME = "application/x-ssas-object"
 const SHELF_MIME = "application/x-ssas-shelf-item"
 const MEMBER_MIME = "application/x-ssas-member"
+const EXPLORER_BATCH_MIME = "application/x-ssas-object-batch"
+const MEMBER_BATCH_MIME = "application/x-ssas-member-batch"
 
 export function Shelf(props: ShelfProps) {
   const {
@@ -73,6 +93,8 @@ export function Shelf(props: ShelfProps) {
     onInvalidDrop,
     onEditFilter,
     onAddMember,
+    onAddMany,
+    onAddMembers,
     extraMenuItemsFor,
   } = props
 
@@ -88,17 +110,42 @@ export function Shelf(props: ShelfProps) {
       }
       return
     }
+    // Member drags, single or batch. The axis check happens BEFORE choosing which payload
+    // to read, because the rule is identical for both ("values only ever land on Context
+    // Filters") -- gating the batch branch on the batch handler instead would let a
+    // multi-value drag onto Rows/Columns/Measures fall through every branch and be
+    // silently ignored, where a single-value drag correctly reports why it was refused.
+    const memberBatchPayload = event.dataTransfer.getData(MEMBER_BATCH_MIME)
     const memberPayload = event.dataTransfer.getData(MEMBER_MIME)
-    if (memberPayload) {
+    if (memberBatchPayload || memberPayload) {
+      if (axis !== "filters") {
+        onInvalidDrop("Values can only be dropped on Context Filters.")
+        return
+      }
       try {
-        const parsed = JSON.parse(memberPayload) as ExplorerMemberDragPayload
-        if (axis !== "filters" || !onAddMember) {
+        // A multi-selection drag writes BOTH payloads; the batch is the one that reflects
+        // what the user actually selected, so it wins whenever a handler exists for it.
+        if (memberBatchPayload && onAddMembers) {
+          const parsed = JSON.parse(memberBatchPayload) as ExplorerMemberBatchDragPayload
+          onAddMembers(parsed.objectId, parsed.members, parsed.dataType)
+        } else if (memberPayload && onAddMember) {
+          const parsed = JSON.parse(memberPayload) as ExplorerMemberDragPayload
+          onAddMember(parsed.objectId, parsed.member, parsed.dataType)
+        } else {
           onInvalidDrop("Values can only be dropped on Context Filters.")
-          return
         }
-        onAddMember(parsed.objectId, parsed.member, parsed.dataType)
       } catch {
         onInvalidDrop("Could not read the dropped item.")
+      }
+      return
+    }
+    const explorerBatchPayload = onAddMany ? event.dataTransfer.getData(EXPLORER_BATCH_MIME) : ""
+    if (explorerBatchPayload) {
+      try {
+        const parsed = JSON.parse(explorerBatchPayload) as readonly ExplorerBatchDragPayload[]
+        onAddMany!(parsed.map((item) => item.objectId))
+      } catch {
+        onInvalidDrop("Could not read the dropped items.")
       }
       return
     }

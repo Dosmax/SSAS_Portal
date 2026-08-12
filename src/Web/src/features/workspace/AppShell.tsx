@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ApiError, createExport, createSavedAnalysis, downloadExport, getConnections, updateSavedAnalysis } from "../../api/client"
 import type { ConnectionProfile, MemberValue, SavedAnalysis } from "../../api/types"
-import type { AxisName, DrillState, ObjectAuthorization, SortableAxis } from "../../state/analysisState"
+import type { AnalysisCommand, AxisName, DrillState, ObjectAuthorization, SortableAxis } from "../../state/analysisState"
 import { useAnalysisHistory } from "../../state/historyStore"
 import { useAnalysisQuery, type AnalysisQueryState } from "../../state/useAnalysisQuery"
 import { useLiveAnnouncer } from "../../state/liveAnnouncer"
@@ -140,6 +140,11 @@ export function AppShell() {
   // effect's batching/ordering logic. Set immediately before dispatching, read-and-cleared
   // by the effect the one time it observes the resulting lastCommandType change.
   const nextCommandAnnouncementRef = useRef<string | null>(null)
+  // How many AddAxisItem commands the in-flight batch gesture submitted. Read once by the
+  // lastCommandType effect below, which can then compare it against history's
+  // lastAppliedCount to announce skips honestly ("4 added, 1 skipped") rather than
+  // claiming everything landed.
+  const pendingBatchCountRef = useRef<number | null>(null)
 
   // Save/open/rename/duplicate/delete with ETag (TASK-0014). `savedAnalysis` is which
   // server-side record (if any) the current workspace corresponds to; null means "never
@@ -194,9 +199,12 @@ export function AppShell() {
     // not just drag-and-drop -- so this wording must not claim every failure was a drop.
     // Genuine drag/drop parse failures still announce "Invalid drop: ..." separately, via
     // handleInvalidDrop below.
+    // Keyed on gestureId, not lastError: repeating the same rejected action twice is two
+    // failures and deserves two announcements, and an identical message would otherwise
+    // be swallowed as "unchanged".
     if (history.lastError) announce(`Action failed: ${history.lastError}`)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [history.lastError])
+  }, [history.gestureId])
 
   useEffect(() => {
     const text = queryStatusAnnouncement(query.status)
@@ -205,13 +213,27 @@ export function AppShell() {
   }, [query.status])
 
   useEffect(() => {
-    if (!history.lastCommandType) return
+    // Both refs are read AND cleared before the lastCommandType guard, so a gesture that
+    // applied nothing can never leave stale per-gesture context behind for the next one.
     const override = nextCommandAnnouncementRef.current
     nextCommandAnnouncementRef.current = null
+    const requested = pendingBatchCountRef.current
+    pendingBatchCountRef.current = null
+    if (!history.lastCommandType) return
+    if (requested !== null) {
+      const applied = history.lastAppliedCount
+      const skipped = requested - applied
+      announce(
+        skipped > 0
+          ? `${applied} item${applied === 1 ? "" : "s"} added, ${skipped} skipped (already on that shelf or not allowed there).`
+          : `${applied} item${applied === 1 ? "" : "s"} added.`,
+      )
+      return
+    }
     const text = override ?? commandAnnouncement(history.lastCommandType)
     if (text) announce(text)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [history.lastCommandType, history.definition])
+  }, [history.gestureId])
 
   useEffect(() => {
     if (history.lastCommandType === "ResetWorkspace") {
@@ -315,6 +337,21 @@ export function AppShell() {
     history.dispatchCommand({ type: "AddAxisItem", axis, objectId })
   }
 
+  // A multi-selection dropped on a shelf, or inserted from the Model Explorer's selection
+  // bar. One undoable gesture regardless of how many objects it carries; per-object
+  // validation (unknown ID, wrong axis for the kind, duplicate field) still runs
+  // individually inside the reducer, and anything rejected is simply skipped.
+  const handleInsertMany = (items: readonly { readonly axis: AxisName; readonly objectId: string }[]) => {
+    if (items.length === 0) return
+    pendingBatchCountRef.current = items.length
+    history.dispatchCommands(
+      items.map((item) => ({ type: "AddAxisItem" as const, axis: item.axis, objectId: item.objectId })),
+    )
+  }
+
+  const handleInsertManyOnAxis = (axis: AxisName, objectIds: readonly string[]) =>
+    handleInsertMany(objectIds.map((objectId) => ({ axis, objectId })))
+
   const handleReplace = (objectId: string) => {
     if (!replaceTarget) return
     history.dispatchCommand({
@@ -366,6 +403,32 @@ export function AppShell() {
     // shortcut (docs/ux/INTERACTIONS.md "Model Explorer").
     nextCommandAnnouncementRef.current = `${member.caption} added to ${columnCaption} filter.`
     history.dispatchCommand({ type: "ApplyFilter", objectId, mode, values })
+  }
+
+  // Batch form of handleInsertMember: several member values of ONE column added to Context
+  // Filters in a single undoable gesture. Values already selected are skipped rather than
+  // duplicated, so re-adding an overlapping selection is idempotent.
+  const handleInsertMembers = (objectId: string, members: readonly MemberValue[], dataType: string) => {
+    const existing = history.definition.filters.find((filter) => filter.objectId === objectId)
+    const alreadySelected = new Set((existing?.values ?? []).map((value) => value.key))
+    const fresh = members.filter((member) => !alreadySelected.has(member.key))
+    if (fresh.length === 0) return
+
+    const commands: AnalysisCommand[] = []
+    if (!existing) commands.push({ type: "AddAxisItem", axis: "filters", objectId })
+    commands.push({
+      type: "ApplyFilter",
+      objectId,
+      mode: existing?.mode ?? "include",
+      values: [
+        ...(existing?.values ?? []),
+        ...fresh.map((member) => ({ type: dataType, key: member.key, caption: member.caption })),
+      ],
+    })
+
+    const columnCaption = explorerIndex?.describe(objectId)?.caption ?? objectId
+    nextCommandAnnouncementRef.current = `${fresh.length} value${fresh.length === 1 ? "" : "s"} added to ${columnCaption} filter.`
+    history.dispatchCommands(commands)
   }
 
   const handleEditFilter = (objectId: string) => {
@@ -570,6 +633,8 @@ export function AppShell() {
               onCancelReplace={handleCancelReplace}
               onDescribe={handleDescribe}
               onInsertMember={handleInsertMember}
+              onInsertMany={handleInsertMany}
+              onInsertMembers={handleInsertMembers}
             />
           </div>
         )}
@@ -611,6 +676,8 @@ export function AppShell() {
                 onInvalidDrop={handleInvalidDrop}
                 onEditFilter={handleEditFilter}
                 onAddMember={handleInsertMember}
+                onAddMany={handleInsertManyOnAxis}
+                onAddMembers={handleInsertMembers}
               />
             )}
           </section>

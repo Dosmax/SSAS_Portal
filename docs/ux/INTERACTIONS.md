@@ -28,6 +28,17 @@
   (Rows/Columns/Measures) is an invalid drop, since a member only ever inserts as a filter
   value.
 - Eligible objects support drag, double-click default insertion, context insertion, and information.
+- Multi-selection: Ctrl/Cmd+click toggles a row, Shift+click selects the contiguous range
+  from the anchor, and a plain click collapses back to one row. Keyboard equivalents are
+  Space (toggle), Shift+Arrow (extend range), Escape (clear). Selection is homogeneous by
+  family — semantic objects (column/measure/level) and member values are never selected
+  together, because their drop rules differ; picking the other family starts a new
+  selection. Rows that leave the tree (collapsed table, changed search) leave the
+  selection with them. A selection action bar states the count and carries the
+  pointer-free equivalent of dropping it on a shelf; dragging any selected row carries the
+  whole selection. Whatever the gesture, the batch is ONE undoable step, and per-object
+  validation still runs individually — anything rejected (duplicate field, wrong axis for
+  the kind) is skipped and reported as a count, never failing the rest.
 - Default: measure → Measures; column/level/hierarchy → Rows.
 - OLS-hidden objects are absent, including hidden hierarchies/levels and levels under hidden
   tables (TASK-0017).

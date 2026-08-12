@@ -711,3 +711,38 @@ describe("AppShell", () => {
     expect(results).toHaveNoViolations()
   })
 })
+
+// A Model Explorer multi-selection is ONE undoable gesture, no matter how many objects it
+// carries -- otherwise a 6-field drop would burn 6 of the 20 history slots and need 6
+// Undos to reverse. Contract: docs/architecture/ANALYSIS_STATE.md, historyStore.ts
+// "apply-many".
+describe("AppShell multi-selection insertion", () => {
+  it("adds every selected object in a single undoable step, routed to each object's default shelf", async () => {
+    mockedGetConnections.mockResolvedValue([connection("model-1")])
+    mockedGetModelMetadata.mockResolvedValue(metadata("model-1"))
+    const user = userEvent.setup()
+
+    render(<AppShell />)
+    await waitFor(() => expect(screen.getByRole("treeitem", { name: /Date/ })).toBeInTheDocument())
+
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    await user.click(screen.getByRole("treeitem", { name: /^Sales$/ }))
+
+    // A column and a measure at once: the two have no common axis, so each must land on
+    // its OWN default shelf (column -> Rows, measure -> Measures).
+    await user.click(screen.getByRole("treeitem", { name: /CalendarYear, column/ }))
+    await user.keyboard("{Control>}")
+    await user.click(screen.getByRole("treeitem", { name: /Amount, measure/ }))
+    await user.keyboard("{/Control}")
+    await user.click(screen.getByRole("button", { name: "Add" }))
+
+    expect(within(screen.getByRole("list", { name: "Rows" })).getByText(/CalendarYear/)).toBeInTheDocument()
+    expect(within(screen.getByRole("list", { name: "Measures" })).getByText(/Amount/)).toBeInTheDocument()
+
+    // ONE undo reverses the whole gesture, not just the last object.
+    await user.click(screen.getByRole("button", { name: /Undo/ }))
+
+    expect(screen.queryByRole("list", { name: "Rows" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("list", { name: "Measures" })).not.toBeInTheDocument()
+  })
+})

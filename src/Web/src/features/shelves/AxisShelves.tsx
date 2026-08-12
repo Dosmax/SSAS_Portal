@@ -28,6 +28,10 @@ export interface AxisShelvesProps {
   // equivalent of double-click/Enter on a member row). Optional for the same reason as
   // onEditFilter.
   readonly onAddMember?: (objectId: string, member: MemberValue, dataType: string) => void
+  // Multi-selection drops (Model Explorer Ctrl/Shift+click). Each is applied as one
+  // undoable gesture by the caller, not one per item.
+  readonly onAddMany?: (axis: AxisName, objectIds: readonly string[]) => void
+  readonly onAddMembers?: (objectId: string, members: readonly MemberValue[], dataType: string) => void
 }
 
 // "Field: value" / "Field: N selected" per docs/ux/INTERACTIONS.md "Context filters".
@@ -102,7 +106,19 @@ function sortMenuItemsForAxisField(
 }
 
 export function AxisShelves(props: AxisShelvesProps) {
-  const { definition, describe, dispatchCommand, replaceTarget, onArmReplace, onCancelReplace, onInvalidDrop, onEditFilter, onAddMember } = props
+  const {
+    definition,
+    describe,
+    dispatchCommand,
+    replaceTarget,
+    onArmReplace,
+    onCancelReplace,
+    onInvalidDrop,
+    onEditFilter,
+    onAddMember,
+    onAddMany,
+    onAddMembers,
+  } = props
 
   const toChipData = (objectId: string): ShelfChipData => {
     const leaf = describe(objectId)
@@ -166,6 +182,8 @@ export function AxisShelves(props: AxisShelvesProps) {
           onInvalidDrop={onInvalidDrop}
           onEditFilter={shelf.axis === "filters" ? onEditFilter : undefined}
           onAddMember={shelf.axis === "filters" ? onAddMember : undefined}
+          onAddMany={onAddMany ? (objectIds) => onAddMany(shelf.axis, objectIds) : undefined}
+          onAddMembers={shelf.axis === "filters" ? onAddMembers : undefined}
           extraMenuItemsFor={extraMenuItemsFor(shelf.axis)}
         />
       ))}

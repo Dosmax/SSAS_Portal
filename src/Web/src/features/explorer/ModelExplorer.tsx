@@ -32,7 +32,30 @@ export interface ModelExplorerProps {
   readonly onCancelReplace: () => void
   readonly onDescribe: (leaf: ExplorerLeaf) => void
   readonly onInsertMember: (objectId: string, member: MemberValue, dataType: string) => void
+  // Multi-selection batch inserts. Optional: when a caller does not provide them, the
+  // selection UI falls back to looping the single-item callbacks above, which stays
+  // correct but costs one undo step per item.
+  readonly onInsertMany?: (items: readonly { readonly axis: AxisName; readonly objectId: string }[]) => void
+  readonly onInsertMembers?: (objectId: string, members: readonly MemberValue[], dataType: string) => void
 }
+
+// Multi-selection (Ctrl/Cmd+click, Shift+click range, Space, Shift+Arrow) over the rows a
+// user can actually insert. Selection is homogeneous by family: semantic objects
+// (column/measure/level leaves) and member values have completely different drop
+// semantics -- an object inserts onto any eligible shelf, a member only ever appends a
+// value to Context Filters -- so selecting across the two would make a drop ambiguous.
+// Picking a row of the other family starts a fresh selection instead of mixing.
+type SelectionFamily = "object" | "member"
+
+interface ExplorerSelection {
+  readonly family: SelectionFamily
+  readonly keys: ReadonlySet<string>
+  // Where a Shift+click / Shift+Arrow range starts from. Null once the anchor row leaves
+  // the tree (a collapsed table, a changed search).
+  readonly anchorKey: string | null
+}
+
+const EMPTY_SELECTION: ExplorerSelection = { family: "object", keys: new Set(), anchorKey: null }
 
 // A column leaf OR a level leaf (TASK-0017) pushes the "member-*" row kinds below, and
 // only when it is the single currently-expanded leaf (ModelExplorer.expandedMember) -- see
@@ -64,6 +87,16 @@ const ROW_HEIGHT = 32
 
 function eligibleAxesFor(kind: ExplorerObjectKind): readonly AxisName[] {
   return kind === "measure" ? ["measures"] : ["rows", "columns", "filters"]
+}
+
+// Only rows that represent something insertable take part in selection: leaf/level
+// (semantic objects) and member (filter values). Tables and hierarchies are containers
+// whose click already toggles expansion, and the member status/load-more rows are not
+// insertable at all.
+function selectionFamilyOf(row: FlatRow): SelectionFamily | null {
+  if (row.kind === "leaf" || row.kind === "level") return "object"
+  if (row.kind === "member") return "member"
+  return null
 }
 
 function axisLabel(axis: AxisName): string {
@@ -111,6 +144,8 @@ export function ModelExplorer(props: ModelExplorerProps) {
     onCancelReplace,
     onDescribe,
     onInsertMember,
+    onInsertMany,
+    onInsertMembers,
   } = props
   const [query, setQuery] = useState("")
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
@@ -126,6 +161,7 @@ export function ModelExplorer(props: ModelExplorerProps) {
   // expanded.
   const [expandedMember, setExpandedMember] = useState<{ leafObjectId: string; searchObjectId: string } | null>(null)
   const [memberSearchText, setMemberSearchText] = useState("")
+  const [selection, setSelection] = useState<ExplorerSelection>(EMPTY_SELECTION)
   const rowRefs = useRef<Record<string, HTMLElement | null>>({})
 
   const memberSearch = useMemberSearch(index?.modelId ?? null, expandedMember?.searchObjectId ?? null)
@@ -224,6 +260,170 @@ export function ModelExplorer(props: ModelExplorerProps) {
     threshold: 60,
   })
 
+  // Rows eligible for selection, in visual order -- the coordinate space Shift+click and
+  // Shift+Arrow ranges are computed over.
+  const selectableRows = useMemo(
+    () => rows.filter((row) => selectionFamilyOf(row) !== null).map((row) => ({ row, key: rowKey(row) })),
+    [rows],
+  )
+
+  // Collapsing a table, switching the expanded member column, or changing the search all
+  // remove rows from the tree. Selected keys that are no longer visible are dropped, so a
+  // later "Add 5 selected" can never insert something the user can no longer see.
+  useEffect(() => {
+    setSelection((current) => {
+      if (current.keys.size === 0) return current
+      const visible = new Set(selectableRows.map((entry) => entry.key))
+      const kept = [...current.keys].filter((key) => visible.has(key))
+      if (kept.length === current.keys.size) return current
+      if (kept.length === 0) return EMPTY_SELECTION
+      return {
+        family: current.family,
+        keys: new Set(kept),
+        anchorKey: current.anchorKey && visible.has(current.anchorKey) ? current.anchorKey : null,
+      }
+    })
+  }, [selectableRows])
+
+  const selectedRows = useMemo(
+    () => selectableRows.filter((entry) => selection.keys.has(entry.key)).map((entry) => entry.row),
+    [selectableRows, selection.keys],
+  )
+
+  const clearSelection = () => setSelection(EMPTY_SELECTION)
+
+  const selectOnly = (key: string, family: SelectionFamily) =>
+    setSelection({ family, keys: new Set([key]), anchorKey: key })
+
+  const toggleInSelection = (key: string, family: SelectionFamily) => {
+    setSelection((current) => {
+      if (current.family !== family || current.keys.size === 0) {
+        return { family, keys: new Set([key]), anchorKey: key }
+      }
+      const keys = new Set(current.keys)
+      if (keys.has(key)) keys.delete(key)
+      else keys.add(key)
+      if (keys.size === 0) return EMPTY_SELECTION
+      return { family, keys, anchorKey: key }
+    })
+  }
+
+  // Selects every selectable row of the same family between the anchor and `key`. Falls
+  // back to a plain single selection when there is no usable anchor.
+  const selectRangeTo = (key: string, family: SelectionFamily) => {
+    setSelection((current) => {
+      const anchorKey = current.family === family ? current.anchorKey : null
+      if (!anchorKey) return { family, keys: new Set([key]), anchorKey: key }
+      const sameFamily = selectableRows.filter((entry) => selectionFamilyOf(entry.row) === family)
+      const from = sameFamily.findIndex((entry) => entry.key === anchorKey)
+      const to = sameFamily.findIndex((entry) => entry.key === key)
+      if (from === -1 || to === -1) return { family, keys: new Set([key]), anchorKey: key }
+      const [start, end] = from <= to ? [from, to] : [to, from]
+      return {
+        family,
+        keys: new Set(sameFamily.slice(start, end + 1).map((entry) => entry.key)),
+        // The anchor deliberately stays put, so shrinking/growing a range with repeated
+        // Shift+clicks pivots around the row the user first picked.
+        anchorKey,
+      }
+    })
+  }
+
+  // A click on a selectable row. Ctrl/Cmd toggles, Shift extends from the anchor, a plain
+  // click replaces the selection. Clicks that land on a nested control (the member
+  // expand/collapse chevron, the per-row actions menu) are ignored here so those keep
+  // their own behavior.
+  const handleRowClick = (event: React.MouseEvent, key: string, family: SelectionFamily) => {
+    if (event.target instanceof Element && event.target.closest("button")) return
+    if (event.ctrlKey || event.metaKey) toggleInSelection(key, family)
+    else if (event.shiftKey) selectRangeTo(key, family)
+    else selectOnly(key, family)
+  }
+
+  const toObjectPayload = (row: FlatRow) =>
+    row.kind === "leaf" || row.kind === "level" ? { objectId: row.leaf.objectId, kind: row.leaf.kind } : null
+
+  const toMemberPayload = (row: FlatRow) =>
+    row.kind === "member" ? { objectId: row.objectId, member: row.member } : null
+
+  // Axes every selected object may go to. A selection mixing measures with columns/levels
+  // has no common axis (measures only ever go to Measures), so the explicit "Add to ..."
+  // actions disappear and only the default-shelf action remains -- which routes each item
+  // to its own default (measures to Measures, everything else to Rows).
+  const selectedObjectKinds = useMemo(
+    () => new Set(selectedRows.map((row) => toObjectPayload(row)?.kind).filter((kind): kind is ExplorerObjectKind => !!kind)),
+    [selectedRows],
+  )
+
+  const commonAxes: readonly AxisName[] =
+    selection.family !== "object" || selectedObjectKinds.size === 0
+      ? []
+      : (["rows", "columns", "filters", "measures"] as const).filter((axis) =>
+          [...selectedObjectKinds].every((kind) => eligibleAxesFor(kind).includes(axis)),
+        )
+
+  const insertSelectedObjects = (axis: AxisName | "default") => {
+    const items = selectedRows
+      .map((row) => toObjectPayload(row))
+      .filter((payload): payload is { objectId: string; kind: ExplorerObjectKind } => payload !== null)
+      .map((payload) => ({ axis: axis === "default" ? defaultAxisFor(payload.kind) : axis, objectId: payload.objectId }))
+    if (items.length === 0) return
+    if (onInsertMany) onInsertMany(items)
+    else for (const item of items) onInsert(item.axis, item.objectId)
+    clearSelection()
+  }
+
+  const insertSelectedMembers = () => {
+    const payloads = selectedRows
+      .map((row) => toMemberPayload(row))
+      .filter((payload): payload is { objectId: string; member: MemberValue } => payload !== null)
+    if (payloads.length === 0) return
+    const objectId = payloads[0].objectId
+    const members = payloads.map((payload) => payload.member)
+    const dataType = memberSearch.dataType ?? "string"
+    if (onInsertMembers) onInsertMembers(objectId, members, dataType)
+    else for (const member of members) onInsertMember(objectId, member, dataType)
+    clearSelection()
+  }
+
+  // Writes the drag payload for a selectable row. Dragging a row that is not part of the
+  // current selection first makes it the selection (standard file-manager behavior), so
+  // what gets dropped always matches what the user sees highlighted. A multi-row drag adds
+  // a batch payload ALONGSIDE the existing single-item one, so a drop target that only
+  // understands the single format still receives the dragged row.
+  const setDragPayload = (event: React.DragEvent, key: string, row: FlatRow) => {
+    const family = selectionFamilyOf(row)
+    if (!family) return
+    event.dataTransfer.effectAllowed = "copy"
+
+    const isInSelection = selection.family === family && selection.keys.has(key)
+    if (!isInSelection) selectOnly(key, family)
+    const dragged = isInSelection ? selectedRows : [row]
+
+    if (family === "object") {
+      const single = toObjectPayload(row)
+      if (single) event.dataTransfer.setData("application/x-ssas-object", JSON.stringify(single))
+      if (dragged.length > 1) {
+        const batch = dragged.map((entry) => toObjectPayload(entry)).filter((payload) => payload !== null)
+        event.dataTransfer.setData("application/x-ssas-object-batch", JSON.stringify(batch))
+      }
+      return
+    }
+
+    const dataType = memberSearch.dataType ?? "string"
+    const single = toMemberPayload(row)
+    if (single) {
+      event.dataTransfer.setData("application/x-ssas-member", JSON.stringify({ ...single, dataType }))
+    }
+    if (dragged.length > 1) {
+      const payloads = dragged.map((entry) => toMemberPayload(entry)).filter((payload) => payload !== null)
+      event.dataTransfer.setData(
+        "application/x-ssas-member-batch",
+        JSON.stringify({ objectId: payloads[0]?.objectId ?? single?.objectId, members: payloads.map((p) => p!.member), dataType }),
+      )
+    }
+  }
+
   const toggleTable = (tableId: string) => {
     setExpanded((current) => {
       const next = new Set(current)
@@ -260,7 +460,11 @@ export function ModelExplorer(props: ModelExplorerProps) {
   // on) an unreachable target.
   const isFocusableRow = (row: FlatRow) => row.kind !== "member-status" && row.kind !== "member-capped"
 
-  const moveFocus = (fromKey: string, delta: number) => {
+  // `extend` is the Shift+Arrow keyboard equivalent of a Shift+click range: focus moves as
+  // usual and the selection grows/shrinks to cover everything between the anchor and the
+  // newly focused row. When nothing is selected yet, the row focus is leaving becomes the
+  // anchor, so the very first Shift+Arrow selects both rows rather than just the new one.
+  const moveFocus = (fromKey: string, delta: number, options?: { readonly extend?: boolean }) => {
     const currentIndex = rows.findIndex((row) => rowKey(row) === fromKey)
     if (currentIndex === -1) return
     let nextIndex = currentIndex + delta
@@ -268,18 +472,38 @@ export function ModelExplorer(props: ModelExplorerProps) {
       nextIndex += delta
     }
     if (nextIndex < 0 || nextIndex >= rows.length) return
-    focusRow(rowKey(rows[nextIndex]))
+    const nextRow = rows[nextIndex]
+    const nextKey = rowKey(nextRow)
+    focusRow(nextKey)
+    if (!options?.extend) return
+    const family = selectionFamilyOf(nextRow)
+    if (!family) return
+    if (selection.keys.size === 0 && selectionFamilyOf(rows[currentIndex]) === family) {
+      selectOnly(fromKey, family)
+    }
+    selectRangeTo(nextKey, family)
   }
 
-  const activateLeaf = (leaf: ExplorerLeaf) => {
+  // Enter on a row that is part of a multi-selection acts on the WHOLE selection -- the
+  // keyboard equivalent of dragging the selection onto a shelf. Otherwise it keeps its
+  // original single-row behavior (including replace mode).
+  const activateLeaf = (leaf: ExplorerLeaf, key: string) => {
     if (replaceTarget && eligibleAxesFor(leaf.kind).includes(replaceTarget.axis)) {
       onReplace(leaf.objectId)
+      return
+    }
+    if (selection.family === "object" && selection.keys.size > 1 && selection.keys.has(key)) {
+      insertSelectedObjects("default")
       return
     }
     onInsert(defaultAxisFor(leaf.kind), leaf.objectId)
   }
 
-  const activateMember = (objectId: string, member: MemberValue) => {
+  const activateMember = (objectId: string, member: MemberValue, key: string) => {
+    if (selection.family === "member" && selection.keys.size > 1 && selection.keys.has(key)) {
+      insertSelectedMembers()
+      return
+    }
     onInsertMember(objectId, member, memberSearch.dataType ?? "string")
   }
 
@@ -348,6 +572,41 @@ export function ModelExplorer(props: ModelExplorerProps) {
         </div>
       )}
 
+      {/* Selection action bar: the keyboard/pointer-agnostic equivalent of dragging the
+          selection onto a shelf, and the only affordance that states how many rows are
+          selected. role="status" so the count is announced as it changes. */}
+      {selection.keys.size > 0 && (
+        <div className="model-explorer__selection-bar">
+          <span role="status" className="model-explorer__selection-count">
+            {selection.keys.size} selected
+          </span>
+          {selection.family === "member" ? (
+            <button type="button" onClick={insertSelectedMembers}>
+              Add to Context Filters
+            </button>
+          ) : (
+            <>
+              <button type="button" onClick={() => insertSelectedObjects("default")}>
+                Add
+              </button>
+              {commonAxes.length > 0 && (
+                <ActionMenu
+                  label={`Add ${selection.keys.size} selected objects to a specific shelf`}
+                  items={commonAxes.map((axis) => ({
+                    key: axis,
+                    label: `Add to ${axisLabel(axis)}`,
+                    onSelect: () => insertSelectedObjects(axis),
+                  }))}
+                />
+              )}
+            </>
+          )}
+          <button type="button" className="button--ghost" onClick={clearSelection}>
+            Clear
+          </button>
+        </div>
+      )}
+
       {status === "loading" && <p>Loading metadata…</p>}
       {status === "error" && <p role="alert">Could not load metadata. {errorMessage}</p>}
       {status !== "loading" && status !== "error" && rows.length === 0 && (
@@ -361,6 +620,7 @@ export function ModelExplorer(props: ModelExplorerProps) {
           className="model-explorer__tree-viewport"
           role="tree"
           aria-label="Model objects"
+          aria-multiselectable="true"
         >
           <div style={{ height: topPadding }} aria-hidden="true" />
           {visibleItems.map(({ item: row }) => {
@@ -450,31 +710,36 @@ export function ModelExplorer(props: ModelExplorerProps) {
                     role="treeitem"
                     aria-level={3}
                     aria-expanded={isMembersExpanded}
+                    aria-selected={selection.keys.has(key)}
                     tabIndex={0}
                     ref={(node) => {
                       rowRefs.current[key] = node
                     }}
                     draggable
-                    onDragStart={(event) => {
-                      event.dataTransfer.effectAllowed = "copy"
-                      event.dataTransfer.setData(
-                        "application/x-ssas-object",
-                        JSON.stringify({ objectId: leaf.objectId, kind: leaf.kind }),
-                      )
-                    }}
-                    className="model-explorer__row model-explorer__row--leaf model-explorer__row--level"
+                    onDragStart={(event) => setDragPayload(event, key, row)}
+                    className={
+                      "model-explorer__row model-explorer__row--leaf model-explorer__row--level" +
+                      (selection.keys.has(key) ? " model-explorer__row--selected" : "")
+                    }
                     aria-label={accessibleName}
-                    onDoubleClick={() => activateLeaf(leaf)}
+                    onClick={(event) => handleRowClick(event, key, "object")}
+                    onDoubleClick={() => activateLeaf(leaf, key)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
                         event.preventDefault()
-                        activateLeaf(leaf)
+                        activateLeaf(leaf, key)
+                      } else if (event.key === " ") {
+                        event.preventDefault()
+                        toggleInSelection(key, "object")
+                      } else if (event.key === "Escape" && selection.keys.size > 0) {
+                        event.preventDefault()
+                        clearSelection()
                       } else if (event.key === "ArrowDown") {
                         event.preventDefault()
-                        moveFocus(key, 1)
+                        moveFocus(key, 1, { extend: event.shiftKey })
                       } else if (event.key === "ArrowUp") {
                         event.preventDefault()
-                        moveFocus(key, -1)
+                        moveFocus(key, -1, { extend: event.shiftKey })
                       } else if (event.key === "ArrowRight" && !isMembersExpanded) {
                         event.preventDefault()
                         toggleMemberLeaf(leaf)
@@ -526,31 +791,36 @@ export function ModelExplorer(props: ModelExplorerProps) {
                     role="treeitem"
                     aria-level={2}
                     aria-expanded={isColumn ? isMembersExpanded : undefined}
+                    aria-selected={selection.keys.has(key)}
                     tabIndex={0}
                     ref={(node) => {
                       rowRefs.current[key] = node
                     }}
                     draggable
-                    onDragStart={(event) => {
-                      event.dataTransfer.effectAllowed = "copy"
-                      event.dataTransfer.setData(
-                        "application/x-ssas-object",
-                        JSON.stringify({ objectId: leaf.objectId, kind: leaf.kind }),
-                      )
-                    }}
-                    className="model-explorer__row model-explorer__row--leaf"
+                    onDragStart={(event) => setDragPayload(event, key, row)}
+                    className={
+                      "model-explorer__row model-explorer__row--leaf" +
+                      (selection.keys.has(key) ? " model-explorer__row--selected" : "")
+                    }
                     aria-label={accessibleName}
-                    onDoubleClick={() => activateLeaf(leaf)}
+                    onClick={(event) => handleRowClick(event, key, "object")}
+                    onDoubleClick={() => activateLeaf(leaf, key)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
                         event.preventDefault()
-                        activateLeaf(leaf)
+                        activateLeaf(leaf, key)
+                      } else if (event.key === " ") {
+                        event.preventDefault()
+                        toggleInSelection(key, "object")
+                      } else if (event.key === "Escape" && selection.keys.size > 0) {
+                        event.preventDefault()
+                        clearSelection()
                       } else if (event.key === "ArrowDown") {
                         event.preventDefault()
-                        moveFocus(key, 1)
+                        moveFocus(key, 1, { extend: event.shiftKey })
                       } else if (event.key === "ArrowUp") {
                         event.preventDefault()
-                        moveFocus(key, -1)
+                        moveFocus(key, -1, { extend: event.shiftKey })
                       } else if (isColumn && event.key === "ArrowRight" && !isMembersExpanded) {
                         event.preventDefault()
                         toggleMemberLeaf(leaf)
@@ -607,31 +877,36 @@ export function ModelExplorer(props: ModelExplorerProps) {
                   key={key}
                   role="treeitem"
                   aria-level={row.ariaLevel}
+                  aria-selected={selection.keys.has(key)}
                   tabIndex={0}
                   ref={(node) => {
                     rowRefs.current[key] = node
                   }}
                   draggable
-                  onDragStart={(event) => {
-                    event.dataTransfer.effectAllowed = "copy"
-                    event.dataTransfer.setData(
-                      "application/x-ssas-member",
-                      JSON.stringify({ objectId: row.objectId, member: row.member, dataType: memberSearch.dataType ?? "string" }),
-                    )
-                  }}
-                  className="model-explorer__row model-explorer__row--member"
+                  onDragStart={(event) => setDragPayload(event, key, row)}
+                  className={
+                    "model-explorer__row model-explorer__row--member" +
+                    (selection.keys.has(key) ? " model-explorer__row--selected" : "")
+                  }
                   aria-label={`${row.member.caption}, member of ${row.leafCaption}`}
-                  onDoubleClick={() => activateMember(row.objectId, row.member)}
+                  onClick={(event) => handleRowClick(event, key, "member")}
+                  onDoubleClick={() => activateMember(row.objectId, row.member, key)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
                       event.preventDefault()
-                      activateMember(row.objectId, row.member)
+                      activateMember(row.objectId, row.member, key)
+                    } else if (event.key === " ") {
+                      event.preventDefault()
+                      toggleInSelection(key, "member")
+                    } else if (event.key === "Escape" && selection.keys.size > 0) {
+                      event.preventDefault()
+                      clearSelection()
                     } else if (event.key === "ArrowDown") {
                       event.preventDefault()
-                      moveFocus(key, 1)
+                      moveFocus(key, 1, { extend: event.shiftKey })
                     } else if (event.key === "ArrowUp") {
                       event.preventDefault()
-                      moveFocus(key, -1)
+                      moveFocus(key, -1, { extend: event.shiftKey })
                     }
                   }}
                 >
