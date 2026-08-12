@@ -477,6 +477,35 @@ project, before the "Security viability" gate can be considered closed.
   band background/border, zebra tint on non-total rows, grand-total shading preserved
   through hover, corner-label uppercase/letter-spacing, product-bar navy/white-text, shelf
   shadow/radius all confirmed via Playwright against the real running app).
+- Executive teal/navy design system (user-supplied mockup "analysis-studio-teal-navy",
+  applied as the strict default style per the user's explicit request): full retoken of
+  `src/Web/src/index.css` (`--primary` teal #0e8388, `--navy`/`--navy-deep` masthead pair,
+  `--canvas` gray page vs `--bg` white surfaces, navy-tinted shadows, 13.5px body /
+  11px-uppercase micro-label type scale, Inter-first LOCAL font stack — no external font
+  loading) plus a codified button hierarchy (bare `<button>` = the ONE teal primary per
+  surface; `.button--secondary` outlined, `.button--ghost` quiet toolbar commands,
+  `.button--navy` Export, `.button--danger`). Shell restructured in `AppShell.tsx/.css`:
+  navy gradient masthead with teal brand-mark tile + uppercase subtitle and right-aligned
+  translucent connection selector; white toolbar with divider-separated command groups
+  (Undo/Redo | Refresh/Reset | Run Query + Auto-run | Save/Save As/Open | Export); the
+  Auto-run checkbox restyled as a real-checkbox switch (`appearance:none`, semantics
+  untouched); the four shelves grouped into a raised "Query builder" card whose header
+  keeps an uppercase title, the collapse toggle, and (while collapsed) a live
+  "N rows · N columns · N filters · N measures" summary; NEW Model Explorer collapse
+  (previously none) — both side panels now collapse to thin rails with vertical uppercase
+  labels (never icon-only); shelves render as dashed-dropzone wells with a 3px top accent
+  strip that turns teal when populated (`shelf--active`, Shelf.tsx) plus an aria-hidden
+  item-count badge; field chips are solid-navy pills, Measures chips solid-teal
+  (`.shelf--measures` override); metadata-load failure renders as a soft red left-accent
+  chip; navy-deep status bar bookends the shell. Codified as a STRICT rule doc
+  `.claude/rules/design-system.md` (tokens-only colors, palette roles, one-teal-primary
+  rule, micro-label typography, no frameworks, no external assets). Verified: type-check/
+  lint clean, 213/213 frontend tests (all pre-existing accessible names/roles deliberately
+  preserved — collapse buttons keep their aria-labels, count badges are aria-hidden),
+  real-browser Playwright computed-style checks (masthead gradient navy-800→900, teal Run
+  Query/switch/measure-pill, navy field pill/Export, canvas workspace, white panels,
+  11px-uppercase panel titles, status bar navy-deep) and 3 screenshots including a real
+  populated crosstab (Calendar Year × Internet Total Sales against local SSAS).
 - `TASK-0017` (hierarchy/level browsing and "Run Query" button): Users can now browse SSAS
   Tabular natural/user hierarchies and their levels in the Model Explorer tree (Table >
   Hierarchy > Level, a new tree depth added to existing Table > Column/Measure structure);

@@ -50,6 +50,13 @@ function isQueryableDefinition(definition: { measures: readonly unknown[]; rows:
 // message for the Run Query button's disabled state.
 const NOT_QUERYABLE_HINT = "Add at least one measure and one row or column field."
 
+// One-line contents recap shown in the query-builder card header while the shelves are
+// collapsed, so hiding the builder never hides WHAT the current query is made of.
+function builderSummary(rows: number, columns: number, filters: number, measures: number): string {
+  const part = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`
+  return `${part(rows, "row")} · ${part(columns, "column")} · ${part(filters, "filter")} · ${part(measures, "measure")}`
+}
+
 function queryStatusAnnouncement(status: AnalysisQueryState["status"]): string | null {
   switch (status) {
     case "loading":
@@ -119,10 +126,12 @@ export function AppShell() {
   const [replaceTarget, setReplaceTarget] = useState<ReplaceTarget | null>(null)
   const [editingFilterObjectId, setEditingFilterObjectId] = useState<string | null>(null)
   const [autoRun, setAutoRun] = useState(true)
-  // Client-only layout UI state (not part of AnalysisDefinition): hiding the shelves
-  // and/or properties panel gives the freed space to the crosstab grid, independently
-  // per panel, per the user's own request.
+  // Client-only layout UI state (not part of AnalysisDefinition): hiding the query
+  // builder, the Model Explorer, and/or the Properties panel gives the freed space to
+  // the crosstab grid, independently per panel. Collapsed side panels shrink to a thin
+  // rail with a vertical label (design-system rule "rails"), so they stay rediscoverable.
   const [shelvesCollapsed, setShelvesCollapsed] = useState(false)
+  const [explorerCollapsed, setExplorerCollapsed] = useState(false)
   const [propertiesCollapsed, setPropertiesCollapsed] = useState(false)
   const { message, announce } = useLiveAnnouncer()
   // Lets a single caller-composed announcement (e.g. handleInsertMember's "<member> added
@@ -385,65 +394,89 @@ export function AppShell() {
   return (
     <div className="app-shell">
       <header className="app-shell__product-bar">
-        <span className="app-shell__title">SSAS Web Analysis Studio</span>
-        <label htmlFor="connection-select">Connection</label>
-        <select
-          id="connection-select"
-          value={selectedId ?? ""}
-          onChange={(event) => {
-            setSelectedId(event.target.value || null)
-            setSavedAnalysis(null)
-          }}
-        >
-          {connections.length === 0 && <option value="">No authorized connections</option>}
-          {connections.map((connection) => (
-            <option key={connection.id} value={connection.id}>
-              {connection.displayName}
-            </option>
-          ))}
-        </select>
+        <div className="app-shell__brand">
+          <span className="app-shell__brand-mark" aria-hidden="true">
+            S
+          </span>
+          <div className="app-shell__brand-text">
+            <span className="app-shell__title">SSAS Web Analysis Studio</span>
+            <span className="app-shell__subtitle">SSAS Tabular · Self-service analysis</span>
+          </div>
+        </div>
         {connectionsError && (
           <span role="alert" className="app-shell__connections-error">
             {connectionsError}
           </span>
         )}
+        <div className="app-shell__connection">
+          <label htmlFor="connection-select">Connection</label>
+          <select
+            id="connection-select"
+            value={selectedId ?? ""}
+            onChange={(event) => {
+              setSelectedId(event.target.value || null)
+              setSavedAnalysis(null)
+            }}
+          >
+            {connections.length === 0 && <option value="">No authorized connections</option>}
+            {connections.map((connection) => (
+              <option key={connection.id} value={connection.id}>
+                {connection.displayName}
+              </option>
+            ))}
+          </select>
+        </div>
       </header>
 
       <div className="app-shell__toolbar" role="toolbar" aria-label="Command toolbar">
-        <button type="button" className="button--secondary" onClick={history.undo} disabled={!history.canUndo}>
+        <button type="button" className="button--ghost" onClick={history.undo} disabled={!history.canUndo}>
           <span aria-hidden="true">↶</span> Undo
         </button>
-        <button type="button" className="button--secondary" onClick={history.redo} disabled={!history.canRedo}>
+        <button type="button" className="button--ghost" onClick={history.redo} disabled={!history.canRedo}>
           <span aria-hidden="true">↷</span> Redo
+        </button>
+        <span className="app-shell__toolbar-divider" aria-hidden="true" />
+        <button type="button" className="button--ghost" onClick={metadata.refresh} disabled={!selectedId}>
+          <span aria-hidden="true">⟳</span> Refresh metadata
         </button>
         <button
           type="button"
-          className="button--secondary"
+          className="button--ghost"
           onClick={() => history.dispatchCommand({ type: "ResetWorkspace" })}
           disabled={isEmptyDefinition}
         >
           <span aria-hidden="true">⟲</span> Reset workspace
         </button>
-        <button type="button" className="button--secondary" onClick={metadata.refresh} disabled={!selectedId}>
-          <span aria-hidden="true">⟳</span> Refresh metadata
-        </button>
+        <span className="app-shell__toolbar-divider" aria-hidden="true" />
         <button
           type="button"
           onClick={query.runNow}
           disabled={!isQueryableDefinition(history.definition)}
           title={isQueryableDefinition(history.definition) ? undefined : NOT_QUERYABLE_HINT}
         >
-          Run Query
+          <span aria-hidden="true">▶</span> Run Query
         </button>
         <label className="app-shell__auto-run-toggle">
-          <input type="checkbox" checked={autoRun} onChange={(event) => setAutoRun(event.target.checked)} />
+          <input
+            type="checkbox"
+            className="app-shell__switch"
+            checked={autoRun}
+            onChange={(event) => setAutoRun(event.target.checked)}
+          />
           Auto-run
         </label>
-        <button type="button" onClick={handleSave} disabled={!selectedId || isEmptyDefinition || saveBusy}>
+        <span className="app-shell__toolbar-divider" aria-hidden="true" />
+        <button
+          type="button"
+          className="button--secondary"
+          onClick={handleSave}
+          disabled={!selectedId || isEmptyDefinition || saveBusy}
+        >
           {saveBusy ? "Saving…" : savedAnalysis ? `Save “${savedAnalysis.name}”` : "Save"}
         </button>
         <button
           type="button"
+          className="button--ghost"
           onClick={() => {
             setSaveError(null)
             setSaveAsOpen(true)
@@ -452,12 +485,13 @@ export function AppShell() {
         >
           Save As
         </button>
-        <button type="button" onClick={() => setOpenDialogOpen(true)}>
+        <button type="button" className="button--ghost" onClick={() => setOpenDialogOpen(true)}>
           Open
         </button>
+        <span className="app-shell__toolbar-divider" aria-hidden="true" />
         <span className="app-shell__export-menu">
           {exportBusy ? (
-            <button type="button" disabled>
+            <button type="button" className="button--navy" disabled>
               Exporting…
             </button>
           ) : (
@@ -493,43 +527,93 @@ export function AppShell() {
         )}
       </div>
 
-      <div className={"app-shell__body" + (propertiesCollapsed ? " app-shell__body--properties-collapsed" : "")}>
-        <ModelExplorer
-          index={explorerIndex}
-          status={metadata.status}
-          errorMessage={metadata.error ? describeApiError(metadata.error) : null}
-          onInsert={handleInsert}
-          replaceTarget={replaceTarget}
-          onReplace={handleReplace}
-          onCancelReplace={handleCancelReplace}
-          onDescribe={handleDescribe}
-          onInsertMember={handleInsertMember}
-        />
-
-        <div className="app-shell__workspace">
-          <div className="app-shell__panel-toggle-bar">
+      <div
+        className={
+          "app-shell__body" +
+          (propertiesCollapsed ? " app-shell__body--properties-collapsed" : "") +
+          (explorerCollapsed ? " app-shell__body--explorer-collapsed" : "")
+        }
+      >
+        {explorerCollapsed ? (
+          <div className="app-shell__rail app-shell__rail--left">
             <button
               type="button"
               className="app-shell__panel-toggle-button"
-              onClick={() => setShelvesCollapsed((collapsed) => !collapsed)}
-              aria-expanded={!shelvesCollapsed}
+              onClick={() => setExplorerCollapsed(false)}
+              aria-expanded={false}
+              aria-label="Show Model Explorer"
             >
-              {shelvesCollapsed ? "▸ Show shelves" : "▾ Hide shelves"}
+              ▸
             </button>
+            <span className="app-shell__rail-label" aria-hidden="true">
+              Model Explorer
+            </span>
           </div>
-          {!shelvesCollapsed && (
-            <AxisShelves
-              definition={history.definition}
-              describe={(objectId) => explorerIndex?.describe(objectId)}
-              dispatchCommand={history.dispatchCommand}
+        ) : (
+          <div className="app-shell__explorer-wrap">
+            <button
+              type="button"
+              className="app-shell__panel-toggle-button app-shell__explorer-collapse"
+              onClick={() => setExplorerCollapsed(true)}
+              aria-expanded={true}
+              aria-label="Hide Model Explorer"
+            >
+              ◂
+            </button>
+            <ModelExplorer
+              index={explorerIndex}
+              status={metadata.status}
+              errorMessage={metadata.error ? describeApiError(metadata.error) : null}
+              onInsert={handleInsert}
               replaceTarget={replaceTarget}
-              onArmReplace={handleArmReplace}
+              onReplace={handleReplace}
               onCancelReplace={handleCancelReplace}
-              onInvalidDrop={handleInvalidDrop}
-              onEditFilter={handleEditFilter}
-              onAddMember={handleInsertMember}
+              onDescribe={handleDescribe}
+              onInsertMember={handleInsertMember}
             />
-          )}
+          </div>
+        )}
+
+        <div className="app-shell__workspace">
+          <section
+            className={"query-builder" + (shelvesCollapsed ? " query-builder--collapsed" : "")}
+            aria-label="Query builder"
+          >
+            <div className="query-builder__head">
+              <span className="query-builder__title">Query builder</span>
+              {shelvesCollapsed && (
+                <span className="query-builder__summary">
+                  {builderSummary(
+                    history.definition.rows.length,
+                    history.definition.columns.length,
+                    history.definition.filters.length,
+                    history.definition.measures.length,
+                  )}
+                </span>
+              )}
+              <button
+                type="button"
+                className="app-shell__panel-toggle-button"
+                onClick={() => setShelvesCollapsed((collapsed) => !collapsed)}
+                aria-expanded={!shelvesCollapsed}
+              >
+                {shelvesCollapsed ? "▸ Show shelves" : "▾ Hide shelves"}
+              </button>
+            </div>
+            {!shelvesCollapsed && (
+              <AxisShelves
+                definition={history.definition}
+                describe={(objectId) => explorerIndex?.describe(objectId)}
+                dispatchCommand={history.dispatchCommand}
+                replaceTarget={replaceTarget}
+                onArmReplace={handleArmReplace}
+                onCancelReplace={handleCancelReplace}
+                onInvalidDrop={handleInvalidDrop}
+                onEditFilter={handleEditFilter}
+                onAddMember={handleInsertMember}
+              />
+            )}
+          </section>
           <CrosstabPanel
             hasModel={selectedId !== null}
             isQueryable={isQueryableDefinition(history.definition)}
@@ -553,9 +637,14 @@ export function AppShell() {
               aria-expanded={!propertiesCollapsed}
               aria-label={propertiesCollapsed ? "Show Properties panel" : "Hide Properties panel"}
             >
-              {propertiesCollapsed ? "◂ Show" : "Hide ▸"}
+              {propertiesCollapsed ? "◂" : "▸"}
             </button>
           </div>
+          {propertiesCollapsed && (
+            <span className="app-shell__rail-label" aria-hidden="true">
+              Properties
+            </span>
+          )}
           {!propertiesCollapsed && (
             <AnalysisSettingsPanel
               definition={history.definition}

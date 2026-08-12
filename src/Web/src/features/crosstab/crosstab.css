@@ -8,8 +8,12 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  border: 1px solid var(--border, #d1d5db);
-  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border, #dde3e9);
+  border-radius: var(--radius-md, 8px);
+  /* The crosstab is a raised white card on the canvas-gray workspace, same surface
+     language as the query-builder card above it (design-system rule "surfaces"). */
+  background: var(--bg, #ffffff);
+  box-shadow: var(--shadow-sm, 0 1px 3px rgba(15, 42, 67, 0.08));
   /* Classic (non-overlay) scrollbars -- the Windows default, e.g. Edge -- otherwise
      render on top of the last column/row instead of reserving their own space, covering
      the last column's resize handle (and clipping content) whenever the grid actually

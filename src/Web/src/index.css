@@ -1,78 +1,80 @@
 :root {
-  /* Corporate design tokens (shared palette across internal portals), lightened per
-     product feedback: --primary is a lighter/livelier blue (same hex as --link) used for
-     interactive accents (focus rings, active indicators) instead of the darker --navy,
-     which is kept only for reference/possible future use, not applied anywhere by
-     default. */
-  --navy: #263548;
-  --navy-hover: #1c2836;
-  --primary: #2563eb;
-  --primary-hover: #1d4ed8;
-  --title-dark: #374151;
-  --accent: #16a34a;
-  --border: #d1d5db;
-  /* Visibly a distinct zone from --bg white (was #f7f8fa/#eef0f3, within ~3% luminance of
-     white -- panels barely read as separate surfaces from the page background). */
-  --panel-bg: #eef1f6;
-  --panel-bg-dark: #e2e7ef;
-  --panel-bg-tint: #fbfbfc;
-  --muted: #666666;
-  --link: #2563eb;
-  --red: #dc2626;
-  --red-bg: #fef2f2;
-  --red-border: #fca5a5;
+  /* Executive teal/navy design tokens -- the approved default style for this product
+     (see .claude/rules/design-system.md; source mockup: analysis-studio-teal-navy).
+     Navy carries structure (masthead, status bar, field pills, Export), teal carries the
+     single primary action per surface plus interactive accents (focus rings, active
+     shelf indicators, measure pills). All colors in feature CSS must come from these
+     tokens -- no page-local palettes. */
+  --navy-deep: #0f2a43;
+  --navy: #16324f;
+  --navy-hover: #1e3d5c;
+  --primary: #0e8388;
+  --primary-hover: #14919b;
+  --primary-soft: #e2f2f3;
+  --title-dark: #16324f;
+  --accent: #2e9e6b;
+  --border: #dde3e9;
+  --border-strong: #c3ccd6;
+  /* --canvas is the page/workspace background; --bg stays the raised "surface" white for
+     panels, cards, dialogs, and the crosstab. */
+  --canvas: #f4f6f8;
+  --panel-bg: #f4f6f8;
+  --panel-bg-dark: #e8ecf1;
+  --panel-bg-tint: #fbfcfd;
+  --muted: #54657a;
+  --muted-light: #8a97a6;
+  --link: #0e8388;
+  --red: #b3352c;
+  --red-bg: #fbeeed;
+  --red-border: #e3b3af;
   --warn: #b45309;
   --warn-bg: #fffbeb;
   --warn-border: #fcd34d;
 
-  --text: #222222;
+  --text: #1c2733;
   --bg: #ffffff;
   --error: var(--red);
   --text-on-dark: #ffffff;
-  --muted-on-dark: #b6c2d4;
+  --muted-on-dark: #9db4c9;
 
-  /* Elevation: shadows tinted toward slate (rgba(15,23,42,x)) rather than pure black --
-     the specific technique that makes shadows read as "designed" rather than a generic
-     drop-shadow default. UI review finding: dialogs (member picker, Save As, Open) had NO
-     shadow at all, just a border floating on a dim overlay; panels/shelves had a
-     near-invisible 0 1px 2px rgba(0,0,0,0.04). */
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.05);
-  --shadow-md: 0 4px 10px rgba(15, 23, 42, 0.1), 0 2px 4px rgba(15, 23, 42, 0.06);
-  --shadow-lg: 0 16px 32px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.1);
-  --focus-ring: 0 0 0 3px rgba(37, 99, 235, 0.25);
+  /* Elevation: shadows tinted toward the navy ink (rgba(15,42,67,x)) rather than pure
+     black, so they read as part of the palette instead of a generic drop-shadow. */
+  --shadow-xs: 0 1px 2px rgba(15, 42, 67, 0.06);
+  --shadow-sm: 0 1px 3px rgba(15, 42, 67, 0.08), 0 1px 2px rgba(15, 42, 67, 0.05);
+  --shadow-md: 0 4px 10px rgba(15, 42, 67, 0.1), 0 2px 4px rgba(15, 42, 67, 0.06);
+  --shadow-lg: 0 16px 32px rgba(15, 42, 67, 0.18), 0 4px 12px rgba(15, 42, 67, 0.1);
+  --focus-ring: 0 0 0 3px var(--primary-soft);
 
-  /* Radius scale (was an inconsistent, tight 3-8px range across buttons/inputs/panels/
-     dialogs -- a visibly rounder, softer shape language is a consistent marker of
-     contemporary SaaS UI vs. the older, tighter-radius look). */
+  /* Radius scale: 6px is the working default (buttons, inputs, menus); 12px for
+     cards/dialogs; pill for chips. */
   --radius-xs: 4px;
   --radius-sm: 6px;
-  --radius-md: 10px;
+  --radius-md: 8px;
   --radius-lg: 12px;
   --radius-pill: 999px;
 
-  /* Type scale (was effectively 2-tier: 15px body text and 15px "headings" the same
-     size, 13px shelf/section titles actually SMALLER than body text, inverting
-     hierarchy). --fs-label is new: an uppercase, letter-spaced micro-label tier for
-     group/section titles (shelf headings, Properties section headings, crosstab corner
-     field-name labels), the same pattern Linear/Notion/Vercel use to separate "category
-     label" from "heading" from "body text". */
-  --fs-display: 20px;
-  --fs-heading: 16px;
+  /* Type scale. Denser, data-app sizing: 13.5px body (the mockup's own base), 11px
+     uppercase letter-spaced micro-labels for every group/section title (shelf headings,
+     Properties sections, panel titles, crosstab corner labels), 15px reserved for the
+     product title. */
+  --fs-display: 15px;
+  --fs-heading: 13px;
   --fs-label: 11px;
-  --fs-body: 15px;
+  --fs-body: 13.5px;
   --fs-caption: 12px;
-  --tracking-label: 0.06em;
+  --tracking-label: 0.1em;
 
-  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+  /* Inter when locally available; Segoe UI otherwise. Never load fonts from an external
+     host (offline-friendly, no third-party requests). */
+  font-family: "Inter", "Segoe UI", system-ui, Roboto, sans-serif;
   font-size: var(--fs-body);
-  line-height: 1.4;
+  line-height: 1.45;
   /* Light-only theme by design (matches the corporate style guide this palette is drawn
      from, which defines no dark variant) -- deliberately not "light dark", so the app
      stays light regardless of OS/browser dark-mode preference. */
   color-scheme: light;
   color: var(--text);
-  background: var(--bg);
+  background: var(--canvas);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -94,37 +96,40 @@ h3 {
   color: var(--title-dark);
 }
 
-/* Filled, rounded button as the default look for every plain <button> (toolbar actions,
-   dialog confirm/cancel, etc). Icon-only buttons (action-menu trigger/items, shelf-chip
-   remove, crosstab drill-toggle, model-explorer member-toggle) already carry their own
-   class-based style with higher CSS specificity than this bare-element rule, so they are
-   unaffected and keep their minimal look. `.button--secondary`/`.button--danger` below
-   are opt-in variants (UI review finding: four equal-weight primary buttons per row in
-   the Open-analysis dialog made the destructive action visually indistinguishable from
-   safe ones) -- apply them only where an action genuinely isn't the primary one for that
-   row/dialog; a bare <button> still defaults to this primary fill. */
+/* Button hierarchy (design-system rule): a bare <button> is the teal PRIMARY action --
+   at most one per surface (Run Query in the toolbar, the confirm button in a dialog).
+   Everything else opts into a quieter variant: `.button--secondary` (outlined on white,
+   e.g. Save), `.button--ghost` (borderless quiet toolbar commands: Undo/Redo/Refresh/
+   Reset/Save As/Open), `.button--navy` (structural emphasis without competing with teal,
+   e.g. Export), `.button--danger` (destructive). Icon-only buttons (action-menu trigger/
+   items, shelf-chip remove, crosstab drill-toggle, model-explorer member-toggle) carry
+   their own class-based style with higher specificity and are unaffected. */
 button {
   font: inherit;
-  padding: 8px 16px;
-  border: 1px solid var(--primary, #2563eb);
-  border-radius: var(--radius-md, 10px);
-  background: var(--primary, #2563eb);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 14px;
+  border: 1px solid var(--primary, #0e8388);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--primary, #0e8388);
   color: #ffffff;
   cursor: pointer;
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12);
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease,
+    color 0.15s ease,
     box-shadow 0.15s ease,
     transform 0.1s ease;
 }
 
 button:hover:not(:disabled) {
-  background: var(--primary-hover, #1d4ed8);
-  border-color: var(--primary-hover, #1d4ed8);
+  background: var(--primary-hover, #14919b);
+  border-color: var(--primary-hover, #14919b);
 }
 
 button:focus-visible {
-  outline: 2px solid var(--primary-hover, #1d4ed8);
+  outline: 2px solid var(--primary, #0e8388);
   outline-offset: 2px;
 }
 
@@ -135,24 +140,55 @@ button:disabled {
 
 .button--secondary {
   background: var(--bg, #ffffff);
-  border-color: var(--border, #d1d5db);
-  color: var(--title-dark, #374151);
+  border-color: var(--border-strong, #c3ccd6);
+  color: var(--text, #1c2733);
+  font-weight: 500;
+  box-shadow: none;
 }
 
 .button--secondary:hover:not(:disabled) {
-  background: var(--panel-bg, #f7f8fa);
-  border-color: var(--border, #d1d5db);
+  background: var(--primary-soft, #e2f2f3);
+  border-color: var(--primary, #0e8388);
+  color: var(--primary, #0e8388);
+}
+
+.button--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted, #54657a);
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.button--ghost:hover:not(:disabled) {
+  background: var(--panel-bg-dark, #e8ecf1);
+  border-color: transparent;
+  color: var(--text, #1c2733);
+}
+
+.button--navy {
+  background: var(--navy, #16324f);
+  border-color: var(--navy, #16324f);
+  color: #ffffff;
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.2);
+}
+
+.button--navy:hover:not(:disabled) {
+  background: var(--navy-hover, #1e3d5c);
+  border-color: var(--navy-hover, #1e3d5c);
 }
 
 .button--danger {
   background: var(--bg, #ffffff);
-  border-color: var(--red-border, #fca5a5);
-  color: var(--red, #dc2626);
+  border-color: var(--red-border, #e3b3af);
+  color: var(--red, #b3352c);
+  font-weight: 500;
+  box-shadow: none;
 }
 
 .button--danger:hover:not(:disabled) {
-  background: var(--red-bg, #fef2f2);
-  border-color: var(--red, #dc2626);
+  background: var(--red-bg, #fbeeed);
+  border-color: var(--red, #b3352c);
 }
 
 input[type="text"],
@@ -163,10 +199,12 @@ select,
 textarea {
   font: inherit;
   padding: 7px 10px;
-  border: 1px solid var(--border, #d1d5db);
+  border: 1px solid var(--border, #dde3e9);
   border-radius: var(--radius-sm, 6px);
-  background: var(--bg, #ffffff);
-  color: var(--text, #222222);
+  /* Slightly off-white at rest, pure white on focus -- the mockup's search/select
+     treatment; makes the focused field visibly "lift". */
+  background: var(--panel-bg-tint, #fbfcfd);
+  color: var(--text, #1c2733);
 }
 
 input[type="text"]:focus,
@@ -176,8 +214,9 @@ input[type="email"]:focus,
 select:focus,
 textarea:focus {
   outline: none;
-  border-color: var(--primary, #2563eb);
-  box-shadow: var(--focus-ring, 0 0 0 3px rgba(37, 99, 235, 0.25));
+  border-color: var(--primary, #0e8388);
+  background: var(--bg, #ffffff);
+  box-shadow: var(--focus-ring, 0 0 0 3px #e2f2f3);
 }
 
 input:disabled,
@@ -185,16 +224,13 @@ select:disabled,
 textarea:disabled {
   opacity: 0.6;
   cursor: not-allowed;
-  background: var(--panel-bg, #eef1f6);
+  background: var(--panel-bg, #f4f6f8);
 }
 
-/* UI review finding: checkboxes/radios (Totals/Suppression toggles, Auto-run, member-
-   picker mode/value controls) rendered as bare OS-default chrome, leaking whatever blue
-   the browser happens to default to instead of matching the token palette. accent-color
-   is broadly supported and needs no framework. */
+/* Checkboxes/radios match the token palette via accent-color (no framework needed). */
 input[type="checkbox"],
 input[type="radio"] {
-  accent-color: var(--primary, #2563eb);
-  width: 15px;
-  height: 15px;
+  accent-color: var(--primary, #0e8388);
+  width: 16px;
+  height: 16px;
 }

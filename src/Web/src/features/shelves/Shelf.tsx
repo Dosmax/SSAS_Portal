@@ -115,12 +115,21 @@ export function Shelf(props: ShelfProps) {
 
   return (
     <div
-      className="shelf"
+      className={`shelf shelf--${axis}${items.length > 0 ? " shelf--active" : ""}`}
       onDragOver={(event) => event.preventDefault()}
       onDrop={handleDrop}
       aria-labelledby={`shelf-${axis}-heading`}
     >
-      <h3 id={`shelf-${axis}-heading`}>{title}</h3>
+      <h3 id={`shelf-${axis}-heading`}>
+        {title}
+        {items.length > 0 && (
+          // aria-hidden keeps the heading's accessible name exactly the shelf title; the
+          // chips themselves already convey the count to assistive tech via the list role.
+          <span className="shelf__count" aria-hidden="true">
+            {items.length}
+          </span>
+        )}
+      </h3>
       {items.length === 0 ? (
         <p className="shelf__empty">{instructions}</p>
       ) : (
