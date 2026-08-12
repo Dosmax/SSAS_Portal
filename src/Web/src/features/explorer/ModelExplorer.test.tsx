@@ -934,10 +934,12 @@ describe("ModelExplorer multi-selection", () => {
     await user.keyboard(" ")
     expect(screen.getByRole("status")).toHaveTextContent("2 selected")
 
-    // Space again on an already-selected row removes it.
+    // Space again on an already-selected row removes it. The bar is a MULTI-selection
+    // affordance, so at one row it goes away and aria-selected is the state to assert.
     await user.keyboard(" ")
-    expect(screen.getByRole("status")).toHaveTextContent("1 selected")
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
     expect(leafNamed("Country")).toHaveAttribute("aria-selected", "false")
+    expect(leafNamed("City")).toHaveAttribute("aria-selected", "true")
 
     await user.keyboard("{Escape}")
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
@@ -1150,5 +1152,66 @@ describe("ModelExplorer kind filter", () => {
 
     expect(screen.getByRole("treeitem", { name: /CalendarYear, column/ })).toBeInTheDocument()
     expect(screen.queryByRole("treeitem", { name: /City, column/ })).not.toBeInTheDocument()
+  })
+})
+
+// Regression guard for the multi-selection work. The selection UI must never disturb the
+// pre-existing single-object gestures: showing the selection bar for ONE selected row
+// pushed every tree row down by the bar's height between the two clicks of a
+// double-click, so the second click landed on a different element, the browser never
+// completed a dblclick, and double-click insertion silently stopped working entirely.
+describe("ModelExplorer selection does not break single-object gestures", () => {
+  function renderTree(onInsert = noop) {
+    const user = userEvent.setup()
+    render(
+      <ModelExplorer
+        index={buildExplorerIndex(metadataWithOneTable())}
+        status="ready"
+        errorMessage={null}
+        onInsert={onInsert}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+    return { user }
+  }
+
+  it("plain double-click still inserts the field, with the row selected but no bar shown", async () => {
+    const onInsert = vi.fn()
+    const { user } = renderTree(onInsert)
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+
+    const leaf = screen.getByRole("treeitem", { name: /CalendarYear, column/ })
+    await user.dblClick(leaf)
+
+    expect(onInsert).toHaveBeenCalledWith("rows", "column::Date::CalendarYear")
+    expect(leaf).toHaveAttribute("aria-selected", "true")
+  })
+
+  it("selecting a single row shows no selection bar, so nothing shifts above the tree", async () => {
+    const { user } = renderTree()
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    await user.click(screen.getByRole("treeitem", { name: /CalendarYear, column/ }))
+
+    expect(screen.getByRole("treeitem", { name: /CalendarYear, column/ })).toHaveAttribute("aria-selected", "true")
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument()
+  })
+
+  it("Enter on a single selected row still inserts just that row", async () => {
+    const onInsert = vi.fn()
+    const { user } = renderTree(onInsert)
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+
+    const leaf = screen.getByRole("treeitem", { name: /CalendarYear, column/ })
+    await user.click(leaf)
+    leaf.focus()
+    await user.keyboard("{Enter}")
+
+    expect(onInsert).toHaveBeenCalledTimes(1)
+    expect(onInsert).toHaveBeenCalledWith("rows", "column::Date::CalendarYear")
   })
 })

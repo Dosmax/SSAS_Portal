@@ -641,8 +641,15 @@ export function ModelExplorer(props: ModelExplorerProps) {
 
       {/* Selection action bar: the keyboard/pointer-agnostic equivalent of dragging the
           selection onto a shelf, and the only affordance that states how many rows are
-          selected. role="status" so the count is announced as it changes. */}
-      {selection.keys.size > 0 && (
+          selected. role="status" so the count is announced as it changes.
+
+          Deliberately only from TWO rows up. Showing it for a single selected row broke
+          double-click insertion outright: the first click of the double-click selected the
+          row, the bar appeared ABOVE the tree, every row shifted down by the bar's height,
+          and the second click landed on a different element -- so the browser never
+          completed a dblclick and nothing was ever inserted. A single row also needs no
+          bar: double-click and Enter already act on it. */}
+      {selection.keys.size >= 2 && (
         <div className="model-explorer__selection-bar">
           <span role="status" className="model-explorer__selection-count">
             {selection.keys.size} selected
