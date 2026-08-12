@@ -1088,3 +1088,67 @@ describe("ModelExplorer member multi-selection", () => {
     )
   })
 })
+
+// Kind filter chips. Complements the free-text search: search answers "where is field X",
+// this answers "show me only the measures". Contract: docs/ux/INTERACTIONS.md.
+describe("ModelExplorer kind filter", () => {
+  function renderTree() {
+    const user = userEvent.setup()
+    render(
+      <ModelExplorer
+        index={buildExplorerIndex(metadataWithOneTable())}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+      />,
+    )
+    return { user }
+  }
+
+  it("defaults to All, with every kind reachable", async () => {
+    const { user } = renderTree()
+    expect(screen.getByRole("radio", { name: "All" })).toHaveAttribute("aria-checked", "true")
+
+    await user.click(screen.getByRole("treeitem", { name: /^Sales$/ }))
+    expect(screen.getByRole("treeitem", { name: /Amount, measure/ })).toBeInTheDocument()
+  })
+
+  it("Measures hides every column and auto-expands the tables that still have content", async () => {
+    const { user } = renderTree()
+    await user.click(screen.getByRole("radio", { name: "Measures" }))
+
+    expect(screen.getByRole("radio", { name: "Measures" })).toHaveAttribute("aria-checked", "true")
+    // Sales keeps its measure, and does not need a manual expand click.
+    expect(screen.getByRole("treeitem", { name: /Amount, measure/ })).toBeInTheDocument()
+    // Column leaves are gone, and so are the tables left with nothing to show.
+    expect(screen.queryByRole("treeitem", { name: /CalendarYear, column/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("treeitem", { name: /^Date$/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("treeitem", { name: /^Geography$/ })).not.toBeInTheDocument()
+  })
+
+  it("Columns hides measures, and switching back to All restores everything", async () => {
+    const { user } = renderTree()
+    await user.click(screen.getByRole("radio", { name: "Columns" }))
+
+    expect(screen.getByRole("treeitem", { name: /CalendarYear, column/ })).toBeInTheDocument()
+    expect(screen.queryByRole("treeitem", { name: /Amount, measure/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("treeitem", { name: /^Sales$/ })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("radio", { name: "All" }))
+    expect(screen.getByRole("treeitem", { name: /^Sales$/ })).toBeInTheDocument()
+  })
+
+  it("the kind filter composes with the search box rather than overriding it", async () => {
+    const { user } = renderTree()
+    await user.click(screen.getByRole("radio", { name: "Columns" }))
+    await user.type(screen.getByLabelText("Search"), "CalendarYear")
+
+    expect(screen.getByRole("treeitem", { name: /CalendarYear, column/ })).toBeInTheDocument()
+    expect(screen.queryByRole("treeitem", { name: /City, column/ })).not.toBeInTheDocument()
+  })
+})

@@ -392,9 +392,78 @@
   text-overflow: ellipsis;
 }
 
-.model-explorer__leaf-type {
-  font-size: 12px;
-  color: var(--muted, #666666);
+/* Object kind is carried by a tint BEHIND the field name itself rather than a separate
+   "column"/"measure" badge beside it. A badge word repeated on every row cost ~50px of a
+   280px panel and truncated most real field names ("Internet Total Dis…"), while saying
+   the same thing on every line; a background tint distinguishes the kinds at zero width
+   cost. Only the non-default kinds are tinted: columns are the overwhelming majority and
+   stay plain, so what lights up is exactly what a user scans for. Never color-only --
+   every row's aria-label still names its kind ("Amount, measure, Sales"), the tree groups
+   the kinds, and the kind filter above can isolate them. */
+.model-explorer__leaf-caption--measure {
+  background: var(--kind-measure-bg, #ddf0f1);
+  color: var(--kind-measure, #0b6f73);
+  font-weight: 600;
+  border-radius: var(--radius-xs, 4px);
+  padding: 1px 7px;
+}
+
+.model-explorer__leaf-caption--level {
+  background: var(--kind-level-bg, #fbf0dd);
+  color: var(--kind-level, #8a5a12);
+  border-radius: var(--radius-xs, 4px);
+  padding: 1px 7px;
+}
+
+/* Folder tint per table: amber for a pure dimension, teal for one contributing measures. */
+.model-explorer__folder {
+  flex: none;
+  margin-right: 2px;
+}
+
+.model-explorer__folder--dimension {
+  color: var(--folder-dimension, #c8912f);
+}
+
+.model-explorer__folder--measures {
+  color: var(--folder-measure, #0e8388);
+}
+
+.model-explorer__row--table {
+  font-weight: 600;
+}
+
+/* Kind filter chips (All / Columns / Measures / Hierarchies). */
+.model-explorer__kind-filter {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.model-explorer__kind-chip {
+  flex: 1;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 6px;
+  border: 1px solid var(--border, #dde3e9);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg, #ffffff);
+  color: var(--muted, #54657a);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.model-explorer__kind-chip:hover:not(:disabled) {
+  background: var(--primary-soft, #e2f2f3);
+  border-color: var(--primary, #0e8388);
+  color: var(--primary, #0e8388);
+}
+
+.model-explorer__kind-chip--active,
+.model-explorer__kind-chip--active:hover:not(:disabled) {
+  background: var(--primary, #0e8388);
+  border-color: var(--primary, #0e8388);
+  color: #ffffff;
 }
 
 .model-explorer__member-toggle {

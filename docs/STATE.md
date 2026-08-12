@@ -532,6 +532,23 @@ project, before the "Security viability" gate can be considered closed.
   new), and a real-browser Playwright run against local SSAS — Ctrl+click 3, Shift+click
   range 5, "Add" produced 5 Rows chips with a "5 items added." announcement, and ONE Undo
   cleared all 5.
+- Model Explorer legibility pass (user request: friendlier font, colored backgrounds per
+  kind, folder icons, a kind filter). Font stack now puts `"Segoe UI Variable Text"` ahead
+  of `"Segoe UI"`: measured in the real browser on the target machine, Inter is NOT
+  installed (it silently fell back), while Segoe UI Variable Text — Windows 11's current UI
+  face — is, so this is what actually changes the rendered glyphs, at zero dependency and
+  with no external font loading. Object kind is now a tint BEHIND the field name (teal for
+  measures, amber for levels; columns stay plain) instead of a repeated "column"/"measure"
+  badge beside it: the badge cost ~50px of a 280px panel and truncated most real field
+  names ("Internet Total Dis…"), which the tint removes entirely — verified in-browser,
+  full names like "Country Region Name" now fit. Each table carries an inline-SVG folder
+  icon (no external asset) tinted teal when the table contributes measures and amber when
+  it is a pure dimension. New kind filter (All / Columns / Measures / Hierarchies) as a
+  radiogroup — one tab stop plus arrow keys rather than four — which composes with the
+  existing search box and drops tables left with nothing to show. Color is never the sole
+  carrier: every row's aria-label still names its kind. Verified: type-check/lint clean,
+  231/231 frontend tests (+4 for the kind filter), real-browser computed-style checks and
+  screenshots against local SSAS.
 - `TASK-0017` (hierarchy/level browsing and "Run Query" button): Users can now browse SSAS
   Tabular natural/user hierarchies and their levels in the Model Explorer tree (Table >
   Hierarchy > Level, a new tree depth added to existing Table > Column/Measure structure);

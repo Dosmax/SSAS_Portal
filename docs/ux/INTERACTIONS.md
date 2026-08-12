@@ -15,7 +15,14 @@
 - Preserve captions, folders, descriptions, types, formats, and hierarchy relationships.
   Hierarchies and levels are now preserved (TASK-0017). Display folders, descriptions, and
   synonyms remain unimplemented.
-- Search caption, description, table, folder, and available synonyms.
+- Search caption, description, table, folder, and available synonyms. A kind filter
+  (All / Columns / Measures / Hierarchies) narrows the tree to one kind and composes with
+  the search box rather than overriding it; tables left with nothing to show are dropped
+  instead of rendered as empty nodes.
+- Object kind is shown as a background tint behind the field name (teal for measures, amber
+  for levels; columns, the default majority, stay plain), and each table carries a folder
+  icon tinted teal when it contributes measures and amber when it is a pure dimension.
+  Color is never the only carrier: every row's aria-label still names its kind.
 - A column (not a measure) can expand to browse its member values, reusing the same
   bounded/lazy/paged POST /members/search path the Context Filters member picker uses
   (never an unbounded full enumeration). A Level can also expand to browse its member

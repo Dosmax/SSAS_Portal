@@ -31,6 +31,19 @@
   --warn-bg: #fffbeb;
   --warn-border: #fcd34d;
 
+  /* Object-kind identity in the Model Explorer: a tinted badge per field kind, and a
+     folder tint per table. Amber marks dimension tables and their columns (the "attributes
+     you slice by"), teal marks measures (the "numbers"), matching the palette's existing
+     structure-vs-metric split rather than introducing a second color language. */
+  --kind-column: #2b4463;
+  --kind-column-bg: #eaeff5;
+  --kind-measure: #0b6f73;
+  --kind-measure-bg: #ddf0f1;
+  --kind-level: #8a5a12;
+  --kind-level-bg: #fbf0dd;
+  --folder-dimension: #c8912f;
+  --folder-measure: #0e8388;
+
   --text: #1c2733;
   --bg: #ffffff;
   --error: var(--red);
@@ -64,9 +77,13 @@
   --fs-caption: 12px;
   --tracking-label: 0.1em;
 
-  /* Inter when locally available; Segoe UI otherwise. Never load fonts from an external
-     host (offline-friendly, no third-party requests). */
-  font-family: "Inter", "Segoe UI", system-ui, Roboto, sans-serif;
+  /* Inter when locally installed, then "Segoe UI Variable Text" -- Windows 11's current UI
+     face, a visibly more modern/refined design than plain Segoe UI, and present on every
+     Win11 machine. Measured on this project's own target machine: Inter is NOT installed
+     (silently fell back), Segoe UI Variable Text IS, so putting it ahead of Segoe UI is
+     what actually changes the rendered face. Never load fonts from an external host
+     (offline-friendly, no third-party requests, per .claude/rules/design-system.md). */
+  font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, sans-serif;
   font-size: var(--fs-body);
   line-height: 1.45;
   /* Light-only theme by design (matches the corporate style guide this palette is drawn

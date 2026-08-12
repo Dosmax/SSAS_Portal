@@ -89,6 +89,39 @@ function eligibleAxesFor(kind: ExplorerObjectKind): readonly AxisName[] {
   return kind === "measure" ? ["measures"] : ["rows", "columns", "filters"]
 }
 
+// Narrows the tree to one kind of object. Complements the free-text search above it:
+// search answers "where is the field called X", this answers "show me only the measures".
+type KindFilter = "all" | "columns" | "measures" | "hierarchies"
+
+const KIND_FILTERS: readonly { readonly value: KindFilter; readonly label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "columns", label: "Columns" },
+  { value: "measures", label: "Measures" },
+  { value: "hierarchies", label: "Hierarchies" },
+]
+
+// Inline SVG so the icon carries no external asset and inherits color from its class
+// (.claude/rules/design-system.md: no external assets, tokens-only color). aria-hidden
+// throughout: every row already has a text caption and an aria-label naming its kind, so
+// the icon is decoration, never the only carrier of meaning.
+function FolderIcon({ className }: { readonly className: string }) {
+  return (
+    <svg className={className} viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+      <path
+        d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.2c.5 0 .97.25 1.25.66l.6.84H13a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12z"
+        fill="currentColor"
+        opacity="0.22"
+      />
+      <path
+        d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.2c.5 0 .97.25 1.25.66l.6.84H13a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
+    </svg>
+  )
+}
+
 // Only rows that represent something insertable take part in selection: leaf/level
 // (semantic objects) and member (filter values). Tables and hierarchies are containers
 // whose click already toggles expansion, and the member status/load-more rows are not
@@ -148,6 +181,7 @@ export function ModelExplorer(props: ModelExplorerProps) {
     onInsertMembers,
   } = props
   const [query, setQuery] = useState("")
+  const [kindFilter, setKindFilter] = useState<KindFilter>("all")
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [expandedHierarchies, setExpandedHierarchies] = useState<ReadonlySet<string>>(new Set())
   // Single expanded-member-browsing target: deliberately not a Set. useMemberSearch is
@@ -220,16 +254,27 @@ export function ModelExplorer(props: ModelExplorerProps) {
       }
     }
 
+    // The kind filter narrows what each table contributes; a table left with nothing is
+    // dropped entirely rather than rendered as an empty expandable node.
+    const showColumns = kindFilter === "all" || kindFilter === "columns"
+    const showMeasures = kindFilter === "all" || kindFilter === "measures"
+    const showHierarchies = kindFilter === "all" || kindFilter === "hierarchies"
+
     for (const table of filtered.tables) {
-      const isExpanded = expanded.has(table.id) || query.trim().length > 0
+      const columns = showColumns ? table.columns : []
+      const measures = showMeasures ? table.measures : []
+      const hierarchies = showHierarchies ? table.hierarchies : []
+      if (columns.length === 0 && measures.length === 0 && hierarchies.length === 0) continue
+
+      const isExpanded = expanded.has(table.id) || query.trim().length > 0 || kindFilter !== "all"
       result.push({ kind: "table", table, expanded: isExpanded })
       if (isExpanded) {
-        for (const leaf of table.columns) {
+        for (const leaf of columns) {
           result.push({ kind: "leaf", leaf, tableCaption: table.caption })
           if (leaf.kind === "column") pushMemberRows(leaf, 3)
         }
-        for (const leaf of table.measures) result.push({ kind: "leaf", leaf, tableCaption: table.caption })
-        for (const hierarchy of table.hierarchies) {
+        for (const leaf of measures) result.push({ kind: "leaf", leaf, tableCaption: table.caption })
+        for (const hierarchy of hierarchies) {
           const isHierarchyExpanded = expandedHierarchies.has(hierarchy.id) || query.trim().length > 0
           result.push({ kind: "hierarchy", hierarchy, tableCaption: table.caption, expanded: isHierarchyExpanded })
           if (isHierarchyExpanded) {
@@ -247,6 +292,7 @@ export function ModelExplorer(props: ModelExplorerProps) {
     expanded,
     expandedHierarchies,
     query,
+    kindFilter,
     expandedMember,
     isMemberDataCurrent,
     memberSearch.status,
@@ -555,6 +601,27 @@ export function ModelExplorer(props: ModelExplorerProps) {
         />
       </div>
 
+      {/* Kind filter. A radiogroup rather than four toggle buttons: the options are
+          mutually exclusive, so this gives arrow-key navigation and a single tab stop for
+          free, instead of four separate ones. */}
+      <div className="model-explorer__kind-filter" role="radiogroup" aria-label="Filter by object kind">
+        {KIND_FILTERS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={kindFilter === option.value}
+            className={
+              "model-explorer__kind-chip" +
+              (kindFilter === option.value ? " model-explorer__kind-chip--active" : "")
+            }
+            onClick={() => setKindFilter(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+
       {replaceTarget && (
         <div role="status" className="model-explorer__replace-banner">
           <span>
@@ -657,7 +724,19 @@ export function ModelExplorer(props: ModelExplorerProps) {
                     }
                   }}
                 >
-                  <span aria-hidden="true">{row.expanded ? "▾" : "▸"}</span> {row.table.caption}
+                  <span aria-hidden="true">{row.expanded ? "▾" : "▸"}</span>
+                  {/* Folder tint tells the two kinds of table apart at a glance: teal for
+                      a table that contributes measures, amber for a pure dimension. The
+                      row's caption and aria-label are unchanged, so this is decoration. */}
+                  <FolderIcon
+                    className={
+                      "model-explorer__folder" +
+                      (row.table.measures.length > 0
+                        ? " model-explorer__folder--measures"
+                        : " model-explorer__folder--dimension")
+                    }
+                  />
+                  <span className="model-explorer__leaf-caption">{row.table.caption}</span>
                 </div>
               )
             }
@@ -761,8 +840,9 @@ export function ModelExplorer(props: ModelExplorerProps) {
                     >
                       <span aria-hidden="true">{isMembersExpanded ? "▾" : "▸"}</span>
                     </button>
-                    <span className="model-explorer__leaf-caption">{leaf.caption}</span>
-                    <span className="model-explorer__leaf-type">{leaf.kind}</span>
+                    <span className={`model-explorer__leaf-caption model-explorer__leaf-caption--${leaf.kind}`}>
+                      {leaf.caption}
+                    </span>
                     <ActionMenu
                       label={`Actions for ${leaf.caption}`}
                       items={[
@@ -844,8 +924,9 @@ export function ModelExplorer(props: ModelExplorerProps) {
                         <span aria-hidden="true">{isMembersExpanded ? "▾" : "▸"}</span>
                       </button>
                     )}
-                    <span className="model-explorer__leaf-caption">{leaf.caption}</span>
-                    <span className="model-explorer__leaf-type">{leaf.kind}</span>
+                    <span className={`model-explorer__leaf-caption model-explorer__leaf-caption--${leaf.kind}`}>
+                      {leaf.caption}
+                    </span>
                     <ActionMenu
                       label={`Actions for ${leaf.caption}`}
                       items={[
