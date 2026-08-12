@@ -50,6 +50,19 @@
 - OLS-hidden objects are absent, including hidden hierarchies/levels and levels under hidden
   tables (TASK-0017).
 
+## Result limits
+
+- A result that hit a configured limit (`MaxVisibleAxisItems`, `MaxRenderedCells`,
+  `MaxSourceRows`) is never presented as if it were complete. Two layers say so: a
+  persistent amber banner above the grid listing the server's own warnings, and a modal
+  naming how many rows are shown plus how to narrow the result.
+- The modal fires only on the transition from a complete result to a truncated one. With
+  auto-run enabled every shelf change re-runs the query, so popping it on each
+  still-truncated result would make the workspace unusable; the banner carries the
+  persistent state. Narrowing to a complete result and widening again notifies afresh.
+- The modal states that totals remain correct. They are evaluated by SSAS over the full
+  result before truncation, so they are never the sum of the visible rows.
+
 ## Axis shelves
 
 - Chips show caption, object icon/type, sort state, and remove action.

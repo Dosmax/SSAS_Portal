@@ -43,6 +43,23 @@
   color: var(--error, #dc2626);
 }
 
+/* Truncation notice reuses the shared dialog shell above, only widening it: its body is
+   explanatory prose plus the server's own warning strings, not a single form field. */
+.truncation-dialog {
+  width: min(480px, 90vw);
+}
+
+.truncation-dialog p {
+  margin: 0 0 8px;
+}
+
+.truncation-dialog__warnings {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--warn, #b45309);
+  font-size: var(--fs-caption, 12px);
+}
+
 .open-analysis-dialog {
   background: var(--bg, #ffffff);
   border: 1px solid var(--border, #d1d5db);

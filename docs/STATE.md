@@ -595,6 +595,21 @@ project, before the "Security viability" gate can be considered closed.
   still no separate bulk-extraction budget, which the user chose to leave as is for now.
   Verified: 354/354 backend tests (Sql 27, Ssas 240, Api 87; 2 ADR-010 skips), and real-
   browser runs at 27k and 88k rows.
+- Truncation modal (`TruncationDialog.tsx`, user request: "add a message popup if user
+  filters return more than the max line"). The amber banner alone was too easy to miss for
+  what is silent data loss, so a truncated result now also raises a modal naming how many
+  rows are shown, which limit was hit, the server's own warning strings verbatim (they name
+  the exact configured limit an administrator would raise), and how to narrow the result.
+  It explicitly states that totals stay correct, since they are evaluated by SSAS over the
+  full result before truncation — the single most likely misreading of a partial grid.
+  Fires ONLY on the complete -> truncated transition, tracked by a ref: with auto-run on,
+  every shelf change re-runs the query, and popping a modal on each still-truncated result
+  would make the workspace unusable. The banner remains the persistent indicator. Reuses
+  NamePromptDialog's focus-trap/Escape/focus-restore conventions and its shared stylesheet.
+  Verified: 241/241 frontend tests (+5), and a real-browser run with the limit temporarily
+  lowered via an env var to force truncation against live SSAS — modal shown with
+  `aria-modal="true"`, focus landing on "Got it", Escape dismissing it, and the banner plus
+  the live-region announcement both present behind it.
 - `TASK-0017` (hierarchy/level browsing and "Run Query" button): Users can now browse SSAS
   Tabular natural/user hierarchies and their levels in the Model Explorer tree (Table >
   Hierarchy > Level, a new tree depth added to existing Table > Column/Measure structure);

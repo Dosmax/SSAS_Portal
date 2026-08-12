@@ -794,3 +794,75 @@ describe("AppShell result warnings", () => {
     expect(document.querySelector(".crosstab-panel__banner--warning")).toBeNull()
   })
 })
+
+// Truncation modal. The inline banner is the persistent indicator; this is the one-time
+// interruption that guarantees a partial result is actually noticed.
+describe("AppShell truncation dialog", () => {
+  async function runQueryWith(result: Partial<QueryResult>) {
+    mockedGetConnections.mockResolvedValue([connection("model-1")])
+    mockedGetModelMetadata.mockResolvedValue(metadata("model-1"))
+    mockedRunQuery.mockResolvedValue({ ...queryResult("model-1"), ...result })
+    const user = userEvent.setup()
+    render(<AppShell />)
+    await waitFor(() => expect(screen.getByRole("treeitem", { name: /Date/ })).toBeInTheDocument())
+    await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
+    await user.click(screen.getByRole("treeitem", { name: /^Sales$/ }))
+    await user.dblClick(screen.getByRole("treeitem", { name: /CalendarYear, column/ }))
+    await user.dblClick(screen.getByRole("treeitem", { name: /Amount, measure/ }))
+    await waitFor(() => expect(mockedRunQuery).toHaveBeenCalled())
+    return { user }
+  }
+
+  it("pops a modal naming the shown row count when the row limit was hit", async () => {
+    await runQueryWith({
+      truncatedByRowLimit: true,
+      warnings: ["Row axis truncated to 100000 members (configured limit)."],
+    })
+
+    const dialog = await screen.findByRole("dialog", { name: "Not all rows are shown" })
+    expect(dialog).toHaveTextContent("configured row limit")
+    // Reassurance that totals are NOT the sum of what is on screen.
+    expect(dialog).toHaveTextContent(/Totals are still correct/)
+    expect(dialog).toHaveTextContent("Row axis truncated to 100000 members (configured limit).")
+  })
+
+  it("dismisses on the button and returns without blocking the grid", async () => {
+    const { user } = await runQueryWith({ truncatedByRowLimit: true, warnings: [] })
+
+    await screen.findByRole("dialog", { name: "Not all rows are shown" })
+    await user.click(screen.getByRole("button", { name: "Got it" }))
+
+    expect(screen.queryByRole("dialog", { name: "Not all rows are shown" })).not.toBeInTheDocument()
+    expect(screen.getByRole("group", { name: "Crosstab result grid" })).toBeInTheDocument()
+  })
+
+  it("closes on Escape", async () => {
+    const { user } = await runQueryWith({ truncatedByCellLimit: true, warnings: [] })
+
+    await screen.findByRole("dialog", { name: "Not all rows are shown" })
+    await user.keyboard("{Escape}")
+
+    expect(screen.queryByRole("dialog", { name: "Not all rows are shown" })).not.toBeInTheDocument()
+  })
+
+  it("says nothing at all when the result is complete", async () => {
+    await runQueryWith({})
+
+    await waitFor(() => expect(screen.getByRole("group", { name: "Crosstab result grid" })).toBeInTheDocument())
+    expect(screen.queryByRole("dialog", { name: "Not all rows are shown" })).not.toBeInTheDocument()
+  })
+
+  it("does not pop again for a second still-truncated result (auto-run would make that unusable)", async () => {
+    const { user } = await runQueryWith({ truncatedByRowLimit: true, warnings: [] })
+
+    await screen.findByRole("dialog", { name: "Not all rows are shown" })
+    await user.click(screen.getByRole("button", { name: "Got it" }))
+
+    // Re-run the query; the result is still truncated.
+    const callsBefore = mockedRunQuery.mock.calls.length
+    await user.click(screen.getByRole("button", { name: /Run Query/ }))
+    await waitFor(() => expect(mockedRunQuery.mock.calls.length).toBeGreaterThan(callsBefore))
+
+    expect(screen.queryByRole("dialog", { name: "Not all rows are shown" })).not.toBeInTheDocument()
+  })
+})

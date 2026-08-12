@@ -20,6 +20,7 @@ import { CrosstabGrid } from "../crosstab/CrosstabGrid"
 import { AnalysisSettingsPanel } from "./AnalysisSettingsPanel"
 import { NamePromptDialog } from "./NamePromptDialog"
 import { OpenAnalysisDialog } from "./OpenAnalysisDialog"
+import { TruncationDialog } from "./TruncationDialog"
 import "./NamePromptDialog.css"
 import type { ExplorerLeaf } from "../../state/metadataIndex"
 import "./AppShell.css"
@@ -162,6 +163,17 @@ export function AppShell() {
   const [exportBusy, setExportBusy] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
 
+  // One-time modal for a truncated result. Fired on the FALSE -> TRUE transition only:
+  // with auto-run on, every shelf tweak re-runs the query, and popping a modal on each
+  // still-truncated result would make the workspace unusable. The inline warning banner
+  // remains the persistent indicator; this just guarantees the first one is noticed. If
+  // the user narrows the query enough to get a complete result and then widens it again,
+  // the transition happens afresh and they are told again.
+  const [truncationNotice, setTruncationNotice] = useState<
+    { readonly rows: number; readonly byRow: boolean; readonly byCell: boolean; readonly warnings: readonly string[] } | null
+  >(null)
+  const wasTruncatedRef = useRef(false)
+
   useEffect(() => {
     let cancelled = false
     getConnections()
@@ -211,6 +223,25 @@ export function AppShell() {
     if (text) announce(text)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query.status])
+
+  useEffect(() => {
+    const result = query.result
+    // Only a settled result carries meaningful truncation flags; while a refresh is in
+    // flight `result` is still the previous one and must not re-trigger the notice.
+    if (!result || query.status === "loading" || query.status === "refreshing") return
+    const isTruncated = result.truncatedByRowLimit || result.truncatedByCellLimit
+    if (isTruncated && !wasTruncatedRef.current) {
+      setTruncationNotice({
+        rows: result.rowAxis.length,
+        byRow: result.truncatedByRowLimit,
+        byCell: result.truncatedByCellLimit,
+        warnings: result.warnings,
+      })
+      announce("Not all rows are shown; this result reached the configured limit.")
+    }
+    wasTruncatedRef.current = isTruncated
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query.result, query.status])
 
   useEffect(() => {
     // Both refs are read AND cleared before the lastCommandType guard, so a gesture that
@@ -740,6 +771,16 @@ export function AppShell() {
       )}
 
       {openDialogOpen && <OpenAnalysisDialog onOpen={handleOpenAnalysis} onClose={() => setOpenDialogOpen(false)} />}
+
+      {truncationNotice && (
+        <TruncationDialog
+          shownRowCount={truncationNotice.rows}
+          truncatedByRowLimit={truncationNotice.byRow}
+          truncatedByCellLimit={truncationNotice.byCell}
+          warnings={truncationNotice.warnings}
+          onDismiss={() => setTruncationNotice(null)}
+        />
+      )}
 
       {editingFilterObjectId && selectedId && (
         <MemberPicker
