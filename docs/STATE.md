@@ -572,6 +572,29 @@ project, before the "Security viability" gate can be considered closed.
   single measure column with nothing to total across. Verified: type-check/lint clean,
   233/233 frontend tests (+2), real-browser check showing the banner and a Grand Total of
   60,398 over all rows while only 250 were listed.
+- Query limits raised from 250 to 100,000 visible axis members, after measuring the real
+  end-to-end cost rather than guessing (user decision, for a project whose model has ~15M
+  rows at the lowest grain). Measured against the local model by replaying a real request
+  body at increasing cardinalities: 250 rows / 0.05 MB / 49 ms round trip; 18,485 / 3.15 MB
+  / 216 ms; 27,660 / 4.56 MB / 280 ms; 46,144 / 8.8 MB / 559 ms; 88,058 / 15.58 MB /
+  1,087 ms. Cost is linear at **~186 bytes per row** (~8 µs/row in SSAS, ~12 ms JSON parse
+  per 10k rows). Browser side at 88k rows: first paint ~1.4 s, a full ten-jump scroll sweep
+  ~1 s, **30 DOM rows** and a flat 117 MB heap — the existing `useWindowedList`
+  virtualization holds up without change, so the 250 cap was the only thing limiting scale.
+  500,000 rows was rejected on the same evidence: ~93 MB payload, ~6 s round trip on
+  localhost with no network at all, and a projected ~660 MB heap per tab.
+  New values (`appsettings.json` AND the C# defaults in `QueryLimits`, kept in sync so
+  `CreateDefault()` and deployed config tell one story): `MaxVisibleAxisItems` 100,000,
+  `MaxRenderedCells` 500,000, `MaxSourceRows` 300,000, `QueryTimeoutSeconds` 120.
+  `MaxRenderedCells` is the real payload governor once the axis cap is high — it is what
+  stops a 100k-row axis being multiplied by ten measures — so the two must move together.
+  Key framing for capacity questions: on-screen rows track the CARDINALITY of the fields on
+  the axis, not the size of the model; 15M facts grouped by product category is 4 rows.
+  Known and accepted: exports share the same `QueryLimits` instance and transformer
+  (`ExportsController` line ~129), so this raises the export ceiling identically — there is
+  still no separate bulk-extraction budget, which the user chose to leave as is for now.
+  Verified: 354/354 backend tests (Sql 27, Ssas 240, Api 87; 2 ADR-010 skips), and real-
+  browser runs at 27k and 88k rows.
 - `TASK-0017` (hierarchy/level browsing and "Run Query" button): Users can now browse SSAS
   Tabular natural/user hierarchies and their levels in the Model Explorer tree (Table >
   Hierarchy > Level, a new tree depth added to existing Table > Column/Measure structure);

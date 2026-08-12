@@ -10,11 +10,25 @@ public sealed class QueryLimits
 {
     public const string SectionName = "QueryLimits";
 
-    public int QueryTimeoutSeconds { get; set; } = 60;
-    public int MaxSourceRows { get; set; } = 50_000;
-    public int MaxRenderedCells { get; set; } = 100_000;
+    public int QueryTimeoutSeconds { get; set; } = 120;
+    public int MaxSourceRows { get; set; } = 300_000;
+
+    /// <summary>The real payload governor once <see cref="MaxVisibleAxisItems"/> is high:
+    /// it bounds rows x columns x measures, which is what stops a very tall row axis from
+    /// being multiplied by ten measures into an unservable response. Measured end to end
+    /// against the local model, a result costs roughly 186 bytes per row, so the 100,000-row
+    /// axis this is paired with is about 19 MB; raise the two together or not at all
+    /// (docs/architecture/BACKEND.md "Initial defaults").</summary>
+    public int MaxRenderedCells { get; set; } = 500_000;
+
+    /// <summary>Declared for configuration compatibility but READ NOWHERE -- only
+    /// <see cref="MaxVisibleAxisItems"/> is enforced. Kept so an existing appsettings file
+    /// carrying it does not become invalid; do not add new behavior keyed on it without
+    /// first deciding what a "default" visible count would even mean for an axis the client
+    /// virtualizes in full.</summary>
     public int DefaultVisibleAxisItems { get; set; } = 50;
-    public int MaxVisibleAxisItems { get; set; } = 250;
+
+    public int MaxVisibleAxisItems { get; set; } = 100_000;
     public int MaxMeasures { get; set; } = 10;
     public int MaxFieldsPerAxis { get; set; } = 6;
     public int MaxConcurrentInteractiveQueriesPerUser { get; set; } = 2;
