@@ -6,6 +6,12 @@
 > **Do not auto-load:** Document bodies not required by the current task.
 
 
+## Outside this repository
+
+| Document | Contains | Read when |
+|---|---|---|
+| [PROJECT_BRIEF.md](PROJECT_BRIEF.md) | Self-contained one-page scope, invariants, stack, status | Briefing a person or an AI that cannot read this tree. Never the in-repo source of truth — it summarizes STATE.md and will lag it |
+
 ## Always read
 
 | Document | Contains | Read when |
