@@ -117,7 +117,6 @@ export function ConnectionProof() {
             <thead>
               <tr>
                 <th scope="col">Table</th>
-                <th scope="col">Visible</th>
                 <th scope="col">Columns</th>
                 <th scope="col">Measures</th>
               </tr>
@@ -126,7 +125,6 @@ export function ConnectionProof() {
               {metadata.tables.map((table) => (
                 <tr key={table.name}>
                   <th scope="row">{table.name}</th>
-                  <td>{table.isVisible ? 'yes' : 'no'}</td>
                   <td>{table.columns.length}</td>
                   <td>{table.measures.length}</td>
                 </tr>

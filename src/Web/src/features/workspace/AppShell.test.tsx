@@ -69,11 +69,10 @@ function metadata(modelId: string): ModelMetadata {
     tables: [
       {
         name: "Date",
-        isVisible: true,
-        columns: [{ name: "CalendarYear", dataType: "Int64", isVisible: true }],
+        columns: [{ name: "CalendarYear", dataType: "Int64", physicalKey: "k-CalendarYear" }],
         measures: [],
       },
-      { name: "Sales", isVisible: true, columns: [], measures: [{ name: "Amount", isVisible: true }] },
+      { name: "Sales", columns: [], measures: [{ name: "Amount" }] },
     ],
   }
 }

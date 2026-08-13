@@ -3,10 +3,10 @@
 // Contract: docs/ux/INTERACTIONS.md "Model Explorer", docs/architecture/ANALYSIS_STATE.md
 // "Object IDs must belong to the selected model and effective metadata snapshot".
 //
-// SSAS already applies OLS before rows reach the API (docs/architecture/SECURITY.md);
-// this module additionally never surfaces an object whose IsVisible flag is false, so a
-// modeler-hidden table/column/measure is never rendered or insertable from this UI
-// (never expose hidden metadata, per this slice's instructions).
+// SSAS already applies OLS before rows reach the API (docs/architecture/SECURITY.md), and
+// since TASK-0023 the API sends only what the caller may use -- hidden tables, columns,
+// measures, hierarchies and levels are absent from the payload rather than flagged, so there
+// is nothing to filter here and nothing hidden to accidentally render.
 
 import type { ModelMetadata } from "../api/types"
 import type { ExplorerObjectKind, ObjectAuthorization } from "./analysisState"
@@ -17,9 +17,10 @@ export interface ExplorerLeaf {
   readonly caption: string
   readonly tableName: string
   readonly dataType: string | null
-  // The physical field this leaf resolves to, `${tableName}::${columnName}` -- set for
-  // "column"/"level" kinds only (TASK-0017). Drives AnalysisState's physical-key duplicate
-  // guard (a Level and its underlying Column share the same physicalKey).
+  // The physical field this leaf resolves to, as an OPAQUE key computed by the server
+  // (TASK-0023) -- set for "column"/"level" kinds only. Drives AnalysisState's duplicate
+  // guard: a Level and its underlying Column carry the same key, so both cannot land on one
+  // axis. It is not a name and cannot be turned back into one.
   readonly physicalKey?: string
   // Set for level leaves only: which hierarchy this level belongs to (tree caption/
   // grouping). Undefined for column/measure leaves.
@@ -68,20 +69,13 @@ export function levelObjectId(tableName: string, hierarchyName: string, levelNam
   return ["level", tableName, hierarchyName, levelName].join(SEP)
 }
 
-function physicalKeyFor(tableName: string, columnName: string): string {
-  return [tableName, columnName].join(SEP)
-}
-
 export function buildExplorerIndex(metadata: ModelMetadata): ExplorerIndex {
   const leaves = new Map<string, ExplorerLeaf>()
   const tables: ExplorerTableNode[] = []
 
   for (const table of metadata.tables) {
-    if (!table.isVisible) continue
-
     const columns: ExplorerLeaf[] = []
     for (const column of table.columns) {
-      if (!column.isVisible) continue
       const objectId = columnObjectId(table.name, column.name)
       const leaf: ExplorerLeaf = {
         objectId,
@@ -89,7 +83,7 @@ export function buildExplorerIndex(metadata: ModelMetadata): ExplorerIndex {
         caption: column.name,
         tableName: table.name,
         dataType: column.dataType,
-        physicalKey: physicalKeyFor(table.name, column.name),
+        physicalKey: column.physicalKey,
       }
       leaves.set(objectId, leaf)
       columns.push(leaf)
@@ -97,7 +91,6 @@ export function buildExplorerIndex(metadata: ModelMetadata): ExplorerIndex {
 
     const measures: ExplorerLeaf[] = []
     for (const measure of table.measures) {
-      if (!measure.isVisible) continue
       const objectId = measureObjectId(table.name, measure.name)
       const leaf: ExplorerLeaf = {
         objectId,
@@ -112,11 +105,8 @@ export function buildExplorerIndex(metadata: ModelMetadata): ExplorerIndex {
 
     const hierarchies: ExplorerHierarchyNode[] = []
     for (const hierarchy of table.hierarchies ?? []) {
-      if (!hierarchy.isVisible) continue
-
       const levels: ExplorerLeaf[] = []
       for (const level of hierarchy.levels) {
-        if (!level.isVisible) continue
         const objectId = levelObjectId(table.name, hierarchy.name, level.name)
         const leaf: ExplorerLeaf = {
           objectId,
@@ -124,7 +114,7 @@ export function buildExplorerIndex(metadata: ModelMetadata): ExplorerIndex {
           caption: level.name,
           tableName: table.name,
           dataType: level.dataType,
-          physicalKey: physicalKeyFor(table.name, level.columnName),
+          physicalKey: level.physicalKey,
           hierarchyName: hierarchy.name,
         }
         leaves.set(objectId, leaf)

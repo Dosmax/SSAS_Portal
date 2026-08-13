@@ -87,7 +87,7 @@ public sealed class MembersController : ControllerBase
                 ["correlationId"] = correlationId,
                 // Echoes back only the caller's own submitted object ID; never names an
                 // unauthorized/hidden object the caller did not already reference.
-                ["errors"] = new[] { new { code = "UnknownObject", detail = $"'{objectId}' is not an authorized filterable column for this model." } }
+                ["errors"] = new[] { new { code = "UnknownObject", detail = $"'{objectId}' is not an authorized filterable object for this model." } }
             }
         };
 

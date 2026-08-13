@@ -5,7 +5,7 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [BACKLOG.md](BACKLOG.md), [TASK-0021-model-defined-semantic-ordering.md](TASK-0021-model-defined-semantic-ordering.md), [TASK-0017-hierarchy-level-browsing-and-run-query.md](TASK-0017-hierarchy-level-browsing-and-run-query.md), [../architecture/SECURITY.md](../architecture/SECURITY.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Slice A implemented and verified against the real model. Slice B not started.
+Status: Implemented, both slices, verified against the real model. Reviews pending.
 Owner: Unassigned
 Risk: high (public contract, member-browsing authorization, saved-analysis compatibility)
 Classification: P1 -- pre-existing security/architecture debt, a prerequisite for removing
@@ -13,7 +13,7 @@ hidden columns from the wire, AND a user-visible functional gap: half of this mo
 hierarchies never reach the Model Explorer.
 Acceptance IDs: AC-02 (OLS metadata), AC-05 (filters), AC-12 (save/open)
 Created: 2026-08-12
-Updated: 2026-08-12
+Updated: 2026-08-13
 
 ## Problem
 
@@ -106,43 +106,66 @@ A second defect fell out of the same change: a context filter on any hierarchy l
 a member picker that posted the level's ID and was rejected, so filtering by level never
 worked. It does now.
 
-## Slice B -- planned scope
+## Slice B -- done: the payload carries only what the caller may use
 
-- `physicalKey` replaced by a safe opaque or semantic identity that still prevents the
-  Level-versus-Column duplicate. It is derived client-side from `level.columnName` today,
-  which is the last thing keeping that field on the wire.
-- Public DTO drops hidden columns and drops `level.columnName`.
-- Consumers to re-check: `metadataIndex`, `MemberPicker`, hierarchy insertion, the crosstab
-  context menu, include/exclude filters.
-- OLS behavior and metadata cache security partitioning unchanged and re-proven -- in
-  particular, a level whose column is OLS-RESTRICTED (absent from the caller's rowset, not
-  merely hidden) must still disappear. Hidden and restricted stop being the same thing here,
-  so each needs its own test.
-- CSV/XLSX unaffected.
-- Tests covering the 19 identified level patterns and the 9 hierarchies they belong to.
+- `physicalKey` is computed by the server (`PhysicalKeyProtector`) as a keyed hash over
+  table and column, with a random per-process key. A bare digest would still be an oracle —
+  anyone can hash a guessed name and compare — so the key is what makes it opaque rather
+  than merely encoded. A level and its underlying column get the same key, which is the
+  whole duplicate guard; nothing persists it.
+- The public DTO drops `level.columnName`, and drops `IsVisible` from every type: hidden
+  tables, columns, measures, hierarchies and levels are now absent from the payload instead
+  of flagged for the browser to filter. The contract's promise became "everything here is
+  usable".
+- The browser stopped filtering and stopped deriving keys. `ConnectionProof` lost its
+  "Visible" column, which had nothing left to show.
 
-## Compatibility -- must not silently invalidate saved analyses
+Measured on `income-statements-cube`, same request before and after:
 
-No saved analysis can currently hold a hidden-column filter identifier from level browsing:
-`ColumnAuthorization.Resolve` rejects hidden columns, so that path never produced one. The
-compatibility question is therefore narrower than first recorded, but not empty -- the
-task still has to decide deliberately between:
+| | Slice A | Slice B |
+|---|---:|---:|
+| Tables | 19 | 13 |
+| Columns | 273 | 72 |
+| Measures | 117 | 30 |
+| Hierarchies / levels | 18 / 86 | 18 / 86 |
+| Response size | 186 KB | 85 KB |
 
-- reading old identifiers while writing the new form;
-- migrating persisted records;
-- versioning the analysis definition;
-- rejecting explicitly with a recoverable message.
+No hidden column entry survives. Three hidden column NAMES — `Period`, `Quarter`, `Year` —
+still appear in the body, and deliberately so: they are the names of visible fiscal-period
+LEVELS that happen to match their own hidden columns. The level's caption is what the model
+author meant users to see. Nothing in the payload says a column by that name exists.
 
-Making the 9 hierarchies appear also makes new level identifiers savable for the first time,
-so the chosen form is what future saved analyses will carry. Accepting hidden-column
-identifiers indefinitely is not acceptable without a documented deprecation path.
+### Consumers re-checked
+
+`metadataIndex` (stopped filtering, reads the server's key), `ModelExplorer` and its member
+browsing, `MemberPicker` through context filters, hierarchy insertion, the crosstab context
+menu, `ConnectionProof`. CSV and XLSX are unaffected: exports run from the query result, not
+from the metadata payload.
+
+OLS is unchanged and separately covered. A level whose column is OLS-RESTRICTED — absent
+from the caller's rowset, not merely hidden — still disappears, because it fails to resolve
+during the metadata read. Hidden and restricted stopped being the same thing, so they are
+tested separately.
+
+## Compatibility -- no silent invalidation of saved analyses
+
+Nothing needed migrating. A saved analysis could not hold a hidden-column filter identifier
+from level browsing, because `ColumnAuthorization` always rejected hidden columns, so that
+path never produced one. Filters saved from a VISIBLE column keep working unchanged: the
+`column::` form is still authorized.
+
+What did change is what a level filter saves. Member selections made from a level now key to
+`level::Table::Hierarchy::Level` — the identifier `AnalysisValidator` already authorized —
+rather than to a physical column the browser had guessed. Since the level path previously
+returned 400, no stored analysis carries the old shape, and no deprecation path is owed.
 
 ## Completion criteria
 
-Only after this task may: hidden columns disappear from the payload; `level.columnName`
-disappear; `/members/search` reject physical hidden identifiers; and the frontend operate
-purely on semantic level identity.
+All four criteria are met: hidden columns are gone from the payload; `level.columnName` is
+gone; `/members/search` refuses a hidden column's own identifier while accepting the level's;
+and the frontend operates purely on semantic level identity plus an opaque key.
 
-The user-facing gate is simpler than any of those: every `Fiscal Period` hierarchy is
-insertable from the Model Explorer, browsable, and filterable -- with the hidden columns
-still absent from the payload.
+The user-facing gate -- every `Fiscal Period` hierarchy insertable, browsable and filterable
+with hidden columns absent -- is met on the corporate model, verified through the running API.
+What remains before this closes: the two independent reviews, and the PO's manual pass in the
+portal.

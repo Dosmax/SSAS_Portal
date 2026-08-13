@@ -13,8 +13,10 @@ namespace SsasStudio.Api.Contracts.Metadata;
 /// <see cref="MetadataResponseMapper"/> make the boundary structural: a new internal
 /// property cannot appear on the wire unless someone maps it here on purpose.
 ///
-/// The shape mirrors what the client already consumed, field for field and casing for
-/// casing, so this introduced no client change.
+/// TASK-0023 made the contract mean something stronger: EVERYTHING HERE IS USABLE. Hidden
+/// tables, columns, measures, hierarchies and levels are not sent with a false flag for the
+/// client to filter -- they are simply absent, which is why no <c>IsVisible</c> survives on
+/// these types. On the corporate model that removed 165 of 273 columns from the payload.
 /// </summary>
 public sealed record ModelMetadataResponse(
     string ModelId,
@@ -24,35 +26,42 @@ public sealed record ModelMetadataResponse(
 
 public sealed record TableMetadataResponse(
     string Name,
-    bool IsVisible,
     IReadOnlyList<ColumnMetadataResponse> Columns,
     IReadOnlyList<MeasureMetadataResponse> Measures,
     IReadOnlyList<HierarchyMetadataResponse> Hierarchies);
 
-/// <summary>
+/// <param name="PhysicalKey">
+/// Opaque, per-process, and equal to the key of any level that resolves to this same column
+/// -- which is the whole point: it lets the browser refuse to place a Level and its
+/// underlying Column on one axis without ever learning the column's physical name. See
+/// <see cref="PhysicalKeyProtector"/>. Never persisted, never sent back to the server.
+/// </param>
+/// <remarks>
 /// Deliberately does NOT carry the column's model-defined sort target. That relation is
 /// internal to the query plan (TASK-0021); the browser neither needs it nor may learn the
 /// hidden target's name or identifier from it.
-/// </summary>
+/// </remarks>
 public sealed record ColumnMetadataResponse(
     string Name,
     string DataType,
-    bool IsVisible);
+    string PhysicalKey);
 
 public sealed record MeasureMetadataResponse(
     string Name,
-    bool IsVisible,
     string DataType,
     string? FormatString);
 
 public sealed record HierarchyMetadataResponse(
     string Name,
-    bool IsVisible,
     IReadOnlyList<LevelMetadataResponse> Levels);
 
+/// <param name="PhysicalKey">
+/// The same opaque key the level's underlying column carries. It replaces the column's own
+/// NAME, which used to travel here and could name a hidden column (TASK-0023) -- 19 of 86
+/// levels on the corporate model resolve to one.
+/// </param>
 public sealed record LevelMetadataResponse(
     string Name,
-    bool IsVisible,
     int Ordinal,
-    string ColumnName,
-    string DataType);
+    string DataType,
+    string PhysicalKey);

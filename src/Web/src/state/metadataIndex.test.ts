@@ -7,58 +7,48 @@ function sampleMetadata(): ModelMetadata {
     modelId: "model-1",
     cubeName: "Model",
     retrievedAtUtc: "2026-08-02T00:00:00Z",
+    // Shaped like the PUBLIC payload since TASK-0023: hidden objects are absent, not
+    // flagged, and a level carries the opaque physicalKey of its underlying column instead
+    // of that column's name. The keys here are readable stand-ins for the server's keyed
+    // hash -- what matters is that a level and its column share one, and that two different
+    // columns do not.
     tables: [
       {
         name: "Date",
-        isVisible: true,
         columns: [
-          { name: "CalendarYear", dataType: "Int64", isVisible: true },
-          { name: "FiscalYear", dataType: "Int64", isVisible: true },
-          { name: "HiddenHelper", dataType: "Int64", isVisible: false },
+          { name: "CalendarYear", dataType: "Int64", physicalKey: "k-date-calendaryear" },
+          { name: "FiscalYear", dataType: "Int64", physicalKey: "k-date-fiscalyear" },
         ],
         measures: [],
         hierarchies: [
           {
             name: "Calendar",
-            isVisible: true,
-            levels: [{ name: "Year", isVisible: true, ordinal: 0, columnName: "CalendarYear", dataType: "int64" }],
+            levels: [{ name: "Year", ordinal: 0, dataType: "int64", physicalKey: "k-date-calendaryear" }],
           },
           {
             name: "Fiscal",
-            isVisible: true,
-            levels: [{ name: "Year", isVisible: true, ordinal: 0, columnName: "FiscalYear", dataType: "int64" }],
-          },
-          {
-            name: "Hidden Hierarchy",
-            isVisible: false,
-            levels: [{ name: "Year", isVisible: true, ordinal: 0, columnName: "CalendarYear", dataType: "int64" }],
+            levels: [{ name: "Year", ordinal: 0, dataType: "int64", physicalKey: "k-date-fiscalyear" }],
           },
         ],
       },
       {
         name: "Sales",
-        isVisible: true,
-        columns: [{ name: "SalesRegion", dataType: "String", isVisible: true }],
-        measures: [
-          { name: "Amount", isVisible: true },
-          { name: "InternalCost", isVisible: false },
-        ],
-      },
-      {
-        name: "HiddenTable",
-        isVisible: false,
-        columns: [{ name: "Whatever", dataType: "String", isVisible: true }],
-        measures: [],
+        columns: [{ name: "SalesRegion", dataType: "String", physicalKey: "k-sales-salesregion" }],
+        measures: [{ name: "Amount" }],
       },
     ],
   }
 }
 
 describe("buildExplorerIndex", () => {
-  it("omits every hidden table, column, and measure", () => {
+  it("builds the tree from exactly what the payload contains", () => {
+    // Hidden objects are filtered by the API since TASK-0023, so there is nothing left to
+    // filter here. That the server really omits them is asserted where it happens, in
+    // MetadataResponseMapper's own tests -- not simulated again with a flag this contract
+    // no longer carries.
     const index = buildExplorerIndex(sampleMetadata())
-    const tableNames = index.tables.map((t) => t.caption)
-    expect(tableNames).toEqual(["Date", "Sales"])
+
+    expect(index.tables.map((t) => t.caption)).toEqual(["Date", "Sales"])
 
     const dateTable = index.tables.find((t) => t.caption === "Date")
     expect(dateTable?.columns.map((c) => c.caption)).toEqual(["CalendarYear", "FiscalYear"])
@@ -67,15 +57,15 @@ describe("buildExplorerIndex", () => {
     expect(salesTable?.measures.map((m) => m.caption)).toEqual(["Amount"])
   })
 
-  it("resolves eligible object ids and rejects hidden or unknown ones", () => {
+  it("resolves object ids that arrived, and rejects any that did not", () => {
     const index = buildExplorerIndex(sampleMetadata())
     const yearId = columnObjectId("Date", "CalendarYear")
-    const hiddenId = columnObjectId("Date", "HiddenHelper")
     const amountId = measureObjectId("Sales", "Amount")
 
     expect(index.authorization.resolve(yearId)).toMatchObject({ kind: "column" })
     expect(index.authorization.resolve(amountId)).toMatchObject({ kind: "measure" })
-    expect(index.authorization.resolve(hiddenId)).toBeUndefined()
+    // An object the payload never mentioned -- withheld or genuinely absent, one answer.
+    expect(index.authorization.resolve(columnObjectId("Date", "HiddenHelper"))).toBeUndefined()
     expect(index.authorization.resolve("column::Nope::Nope")).toBeUndefined()
   })
 })
@@ -136,7 +126,7 @@ describe("levelObjectId", () => {
 })
 
 describe("buildExplorerIndex hierarchies", () => {
-  it("builds a hierarchy tree, omitting hidden hierarchies", () => {
+  it("builds a hierarchy tree from the payload's hierarchies", () => {
     const index = buildExplorerIndex(sampleMetadata())
     const dateTable = index.tables.find((t) => t.caption === "Date")
 
@@ -181,7 +171,7 @@ describe("buildExplorerIndex hierarchies", () => {
     expect(calendarYearLevel?.physicalKey).not.toBe(fiscalYearLevel?.physicalKey)
   })
 
-  it("omits levels belonging to a hidden hierarchy", () => {
+  it("does not invent a level for a hierarchy the payload never sent", () => {
     const index = buildExplorerIndex(sampleMetadata())
     expect(index.describe(levelObjectId("Date", "Hidden Hierarchy", "Year"))).toBeUndefined()
   })

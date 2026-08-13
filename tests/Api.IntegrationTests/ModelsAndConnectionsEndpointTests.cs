@@ -51,11 +51,9 @@ public sealed class ModelsAndConnectionsEndpointTests : IClassFixture<CustomWebA
     /// reach the browser: it is a query-plan detail, and following it would tell a caller
     /// which hidden column carries a visible one's business order.
     ///
-    /// Scope note, stated rather than assumed: this does not assert the target's NAME is
-    /// absent from the body. Hidden columns are themselves still serialized today -- a
-    /// pre-existing exposure, deliberately deferred to TASK-0023 -- so the name appears as
-    /// its own column entry either way. What this proves is that TASK-0021 adds no new
-    /// disclosure on top of that.
+    /// Since TASK-0023 slice B this asserts the stronger thing the earlier version could not:
+    /// the target's NAME is absent from the body outright, because hidden columns no longer
+    /// travel at all.
     /// </summary>
     [Fact]
     public async Task GetMetadata_ColumnWithModelSortTarget_DoesNotSerializeTheRelation()
@@ -70,6 +68,7 @@ public sealed class ModelsAndConnectionsEndpointTests : IClassFixture<CustomWebA
         // Raw body, not a parsed shape: any route back onto the wire fails this -- a mapped
         // property, a renamed one, or the domain record being returned directly again.
         Assert.DoesNotContain("sortByColumnName", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(FakeMetadataService.HiddenSortTarget, body, StringComparison.Ordinal);
 
         using var document = System.Text.Json.JsonDocument.Parse(body);
         var columns = document.RootElement.GetProperty("tables")[0].GetProperty("columns");
@@ -77,7 +76,7 @@ public sealed class ModelsAndConnectionsEndpointTests : IClassFixture<CustomWebA
 
         // The whole property set, so a relation cannot slip back in under another name.
         Assert.Equal(
-            new[] { "name", "dataType", "isVisible" },
+            new[] { "name", "dataType", "physicalKey" },
             category.EnumerateObject().Select(p => p.Name).ToArray());
 
         // The relation is genuinely present in what the endpoint was handed, so the
@@ -106,14 +105,21 @@ public sealed class ModelsAndConnectionsEndpointTests : IClassFixture<CustomWebA
         var table = document.RootElement.GetProperty("tables")[0];
         var hierarchy = table.GetProperty("hierarchies")[0];
         Assert.Equal("Category Hierarchy", hierarchy.GetProperty("name").GetString());
-        Assert.True(hierarchy.GetProperty("isVisible").GetBoolean());
 
         var level = hierarchy.GetProperty("levels")[0];
         Assert.Equal("Category", level.GetProperty("name").GetString());
-        Assert.True(level.GetProperty("isVisible").GetBoolean());
         Assert.Equal(0, level.GetProperty("ordinal").GetInt32());
-        Assert.Equal("Category", level.GetProperty("columnName").GetString());
         Assert.Equal("string", level.GetProperty("dataType").GetString());
+
+        // TASK-0023: the level carries an opaque key, not its column's name, and that key
+        // equals the key of the column it resolves to -- which is what lets the browser stop
+        // a Level and its own Column landing on one axis without knowing the physical field.
+        var categoryColumn = table.GetProperty("columns").EnumerateArray()
+            .Single(c => c.GetProperty("name").GetString() == "Category");
+        Assert.Equal(
+            categoryColumn.GetProperty("physicalKey").GetString(),
+            level.GetProperty("physicalKey").GetString());
+        Assert.False(level.TryGetProperty("columnName", out _));
     }
 
     [Fact]

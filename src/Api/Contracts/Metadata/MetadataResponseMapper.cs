@@ -9,10 +9,17 @@ namespace SsasStudio.Api.Contracts.Metadata;
 /// here, so widening the public contract is always a conscious edit rather than a side
 /// effect of adding a domain property.
 ///
-/// What this mapper drops, and why it exists at all: a column's resolved model sort target
-/// (TASK-0021). The relation points at a hidden column, is used only when the compiler
-/// builds ORDER BY, and must never reach the browser -- not its name, not its identifier,
-/// not the fact that it was resolved.
+/// Two things this drops on purpose:
+///
+/// A column's resolved model sort target (TASK-0021). It points at a hidden column, is used
+/// only when the compiler builds ORDER BY, and must never reach the browser -- not its name,
+/// not its identifier, not the fact that it was resolved.
+///
+/// Every hidden object, and the physical column name behind a level (TASK-0023). Filtering
+/// here rather than in the browser is what lets the public types carry no visibility flag at
+/// all: what arrives is what the caller may use. A level's identity travels as an opaque
+/// <see cref="PhysicalKeyProtector"/> key instead of its column's name, so the duplicate
+/// guard still works without the browser knowing the physical field.
 /// </summary>
 public static class MetadataResponseMapper
 {
@@ -20,36 +27,30 @@ public static class MetadataResponseMapper
         new(
             metadata.ModelId,
             metadata.CubeName,
-            metadata.Tables.Select(ToResponse).ToList(),
+            metadata.Tables.Where(t => t.IsVisible).Select(ToResponse).ToList(),
             metadata.RetrievedAtUtc);
 
     private static TableMetadataResponse ToResponse(TableMetadata table) =>
         new(
             table.Name,
-            table.IsVisible,
-            // LEGACY, TEMPORARY: hidden columns are still mapped. They were already on the
-            // wire before this boundary existed, and the client depends on them today --
-            // 19 of 86 hierarchy levels in the corporate model resolve to a HIDDEN column,
-            // and the client addresses a level's member browsing by that column's own
-            // identifier. Dropping them here would break member browsing on those levels,
-            // so the removal, and the semantic level addressing that has to replace it,
-            // are TASK-0023. This mapper does not pretend to have fixed that exposure.
-            table.Columns.Select(ToResponse).ToList(),
-            table.Measures.Select(ToResponse).ToList(),
-            table.Hierarchies.Select(ToResponse).ToList());
+            table.Columns.Where(c => c.IsVisible).Select(c => ToResponse(table, c)).ToList(),
+            table.Measures.Where(m => m.IsVisible).Select(ToResponse).ToList(),
+            table.Hierarchies.Where(h => h.IsVisible).Select(h => ToResponse(table, h)).ToList());
 
-    private static ColumnMetadataResponse ToResponse(ColumnMetadata column) =>
-        new(column.Name, column.DataType, column.IsVisible);
+    private static ColumnMetadataResponse ToResponse(TableMetadata table, ColumnMetadata column) =>
+        new(column.Name, column.DataType, PhysicalKeyProtector.Compute(table.Name, column.Name));
 
     private static MeasureMetadataResponse ToResponse(MeasureMetadata measure) =>
-        new(measure.Name, measure.IsVisible, measure.DataType, measure.FormatString);
+        new(measure.Name, measure.DataType, measure.FormatString);
 
-    private static HierarchyMetadataResponse ToResponse(HierarchyMetadata hierarchy) =>
-        new(hierarchy.Name, hierarchy.IsVisible, hierarchy.Levels.Select(ToResponse).ToList());
+    private static HierarchyMetadataResponse ToResponse(TableMetadata table, HierarchyMetadata hierarchy) =>
+        new(
+            hierarchy.Name,
+            hierarchy.Levels.Where(l => l.IsVisible).Select(l => ToResponse(table, l)).ToList());
 
-    // LEGACY, TEMPORARY: ColumnName is the underlying physical column of the level, and it
-    // can name a hidden column. Same reason as above -- the client builds both its
-    // duplicate guard and its member-search identifier from it. Removed by TASK-0023.
-    private static LevelMetadataResponse ToResponse(LevelMetadata level) =>
-        new(level.Name, level.IsVisible, level.Ordinal, level.ColumnName, level.DataType);
+    // The level's key is computed from ITS OWN underlying column, which is what makes it
+    // equal to that column's key when the column is also visible -- and harmlessly unique
+    // when it is not.
+    private static LevelMetadataResponse ToResponse(TableMetadata table, LevelMetadata level) =>
+        new(level.Name, level.Ordinal, level.DataType, PhysicalKeyProtector.Compute(table.Name, level.ColumnName));
 }

@@ -34,15 +34,21 @@ export interface ConnectionProfile {
   authenticationMode: string
 }
 
+// Mirrors SsasStudio.Api.Contracts.Metadata.* -- the PUBLIC contract, not the server's
+// internal ModelMetadata. Since TASK-0023 everything received here is usable: hidden objects
+// are absent rather than flagged, so no isVisible survives on any of these types.
+
 export interface ColumnMetadata {
   name: string
   dataType: string
-  isVisible: boolean
+  // Opaque server-computed identity of the underlying physical field, equal to the key of
+  // any level that resolves to this same column. Drives the duplicate guard in
+  // analysisState; the physical column name itself never reaches the browser.
+  physicalKey: string
 }
 
 export interface MeasureMetadata {
   name: string
-  isVisible: boolean
   // Additive (TASK-0003): one of the fixed lowercase vocabulary values
   // ("string","int64","double","decimal","datetime","boolean") produced by
   // SsasStudio.Infrastructure.Ssas.Metadata.TabularDataTypeMapper. Optional so older
@@ -51,27 +57,24 @@ export interface MeasureMetadata {
   formatString?: string | null
 }
 
-// Mirrors SsasStudio.Domain.Metadata.HierarchyMetadata/LevelMetadata (src/Domain/Metadata/
-// ModelMetadata.cs), TASK-0017. A Level is resolved to its underlying column server-side
-// (AnalysisValidator authorizes it as an ordinary column reference); dataType/columnName
-// here are copied from that resolved column at read time, never re-derived client-side.
+// A Level is resolved to its underlying column server-side (AnalysisValidator authorizes it
+// as an ordinary column reference, and ColumnAuthorization does the same for member
+// browsing). dataType is copied from that resolved column at read time; the column's NAME is
+// deliberately not here -- physicalKey carries its identity without disclosing it.
 export interface LevelMetadata {
   name: string
-  isVisible: boolean
   ordinal: number
-  columnName: string
   dataType: string
+  physicalKey: string
 }
 
 export interface HierarchyMetadata {
   name: string
-  isVisible: boolean
   levels: LevelMetadata[]
 }
 
 export interface TableMetadata {
   name: string
-  isVisible: boolean
   columns: ColumnMetadata[]
   measures: MeasureMetadata[]
   // Additive (TASK-0017). Optional so older fixtures/mocks that predate this field keep

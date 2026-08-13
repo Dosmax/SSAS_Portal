@@ -47,21 +47,18 @@ function metadataWithOneTable(): ModelMetadata {
     tables: [
       {
         name: "Date",
-        isVisible: true,
-        columns: [{ name: "CalendarYear", dataType: "Int64", isVisible: true }],
+        columns: [{ name: "CalendarYear", dataType: "Int64", physicalKey: "k-CalendarYear" }],
         measures: [],
       },
       {
         name: "Geography",
-        isVisible: true,
-        columns: [{ name: "City", dataType: "String", isVisible: true }],
+        columns: [{ name: "City", dataType: "String", physicalKey: "k-City" }],
         measures: [],
       },
       {
         name: "Sales",
-        isVisible: true,
         columns: [],
-        measures: [{ name: "Amount", isVisible: true }],
+        measures: [{ name: "Amount" }],
       },
     ],
   }
@@ -76,14 +73,12 @@ function metadataWithHierarchy(): ModelMetadata {
     tables: [
       {
         name: "Date",
-        isVisible: true,
-        columns: [{ name: "CalendarYear", dataType: "Int64", isVisible: true }],
+        columns: [{ name: "CalendarYear", dataType: "Int64", physicalKey: "k-CalendarYear" }],
         measures: [],
         hierarchies: [
           {
             name: "Calendar",
-            isVisible: true,
-            levels: [{ name: "Year", isVisible: true, ordinal: 0, columnName: "CalendarYear", dataType: "Int64" }],
+            levels: [{ name: "Year", ordinal: 0, physicalKey: "k-CalendarYear", dataType: "Int64" }],
           },
         ],
       },
@@ -104,20 +99,17 @@ function metadataWithColumnAndHierarchy(): ModelMetadata {
     tables: [
       {
         name: "Geography",
-        isVisible: true,
-        columns: [{ name: "City", dataType: "String", isVisible: true }],
+        columns: [{ name: "City", dataType: "String", physicalKey: "k-City" }],
         measures: [],
       },
       {
         name: "Date",
-        isVisible: true,
-        columns: [{ name: "CalendarYear", dataType: "Int64", isVisible: true }],
+        columns: [{ name: "CalendarYear", dataType: "Int64", physicalKey: "k-CalendarYear" }],
         measures: [],
         hierarchies: [
           {
             name: "Calendar",
-            isVisible: true,
-            levels: [{ name: "Year", isVisible: true, ordinal: 0, columnName: "CalendarYear", dataType: "Int64" }],
+            levels: [{ name: "Year", ordinal: 0, physicalKey: "k-CalendarYear", dataType: "Int64" }],
           },
         ],
       },
@@ -849,12 +841,11 @@ describe("ModelExplorer multi-selection", () => {
       tables: [
         {
           name: "Geography",
-          isVisible: true,
           columns: [
-            { name: "City", dataType: "String", isVisible: true },
-            { name: "Country", dataType: "String", isVisible: true },
-            { name: "PostalCode", dataType: "String", isVisible: true },
-            { name: "Region", dataType: "String", isVisible: true },
+            { name: "City", dataType: "String", physicalKey: "k-City" },
+            { name: "Country", dataType: "String", physicalKey: "k-Country" },
+            { name: "PostalCode", dataType: "String", physicalKey: "k-PostalCode" },
+            { name: "Region", dataType: "String", physicalKey: "k-Region" },
           ],
           measures: [],
         },
@@ -1234,21 +1225,19 @@ describe("ModelExplorer whole-hierarchy insert", () => {
       tables: [
         {
           name: "Geography",
-          isVisible: true,
           columns: [
-            { name: "CountryName", dataType: "String", isVisible: true },
-            { name: "StateName", dataType: "String", isVisible: true },
-            { name: "CityName", dataType: "String", isVisible: true },
+            { name: "CountryName", dataType: "String", physicalKey: "k-CountryName" },
+            { name: "StateName", dataType: "String", physicalKey: "k-StateName" },
+            { name: "CityName", dataType: "String", physicalKey: "k-CityName" },
           ],
           measures: [],
           hierarchies: [
             {
               name: "Geo",
-              isVisible: true,
               levels: [
-                { name: "Country", isVisible: true, ordinal: 0, columnName: "CountryName", dataType: "String" },
-                { name: "State", isVisible: true, ordinal: 1, columnName: "StateName", dataType: "String" },
-                { name: "City", isVisible: true, ordinal: 2, columnName: "CityName", dataType: "String" },
+                { name: "Country", ordinal: 0, physicalKey: "k-CountryName", dataType: "String" },
+                { name: "State", ordinal: 1, physicalKey: "k-StateName", dataType: "String" },
+                { name: "City", ordinal: 2, physicalKey: "k-CityName", dataType: "String" },
               ],
             },
           ],
