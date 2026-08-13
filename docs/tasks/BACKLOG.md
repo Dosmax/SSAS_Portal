@@ -66,7 +66,11 @@
   already emits to the `ORDER BY`, ahead of each field's own value key. Sort By Column is
   split out as TASK-0021.
 
-- **TASK-0022 — Hierarchy-aware nested measure sorting.** P0, blocks hierarchical parity.
+- ~~**TASK-0022 — Hierarchy-aware nested measure sorting.**~~ Done, PO-validated; see
+  `docs/tasks/TASK-0022-hierarchy-aware-nested-measure-sorting.md`. Original entry kept
+  below for its evidence.
+
+  P0, blocks hierarchical parity.
   **User problem:** sorting a hierarchy by a measure currently sorts every row globally by
   its own aggregated value, so parents land after descendants and branches interleave.
   Proven on the real server (`Account OCG Hierarchy`, 3 levels, 53 rows, `Actual`): DESC
@@ -138,7 +142,8 @@
   OLS remains the gate: if the hidden target is not authorized for the caller, fall back
   to the TASK-0018 deterministic order and surface a non-sensitive reason.
 
-- **TASK-0023 — Decouple hierarchy levels from hidden physical columns.** P1, raised by
+- ~~**TASK-0023 — Decouple hierarchy levels from hidden physical columns.**~~ Both slices
+  implemented, both independent reviews closed; pending PO validation. P1, raised by
   TASK-0021 discovery; see `docs/tasks/TASK-0023-decouple-hierarchy-levels-from-hidden-columns.md`.
   **User problem:** a level's visibility is derived from its underlying column's, so on the
   corporate income statements model 19 of 86 levels and 9 of 18 visible hierarchies — every
