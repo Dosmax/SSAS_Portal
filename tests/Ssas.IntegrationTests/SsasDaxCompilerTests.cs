@@ -880,5 +880,81 @@ public sealed class SsasDaxCompilerTests
             "label sorts keep TASK-0018 behavior unchanged");
     }
 
-}
 
+    // Regression guard for a review finding: an earlier version of BuildAxisOrderKeys
+    // returned right after the first measure sort, silently discarding every other
+    // explicit sort on the same axis. QueryLimits.MaxSorts exists because a compound
+    // multi-key sort is part of the contract, and AnalysisValidator accepts several sorts
+    // per axis, so a validated request must never lose part of itself in silence.
+    [Fact]
+    public void Compile_LabelSortThenMeasureSortOnSameAxis_HonorsBothInCallerOrder()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(true, false, true)) with
+        {
+            Sorts = new List<ResolvedSortItem>
+            {
+                LabelSort(ResolvedAxis.Rows, "Product Category", "Product Category Name", "desc"),
+                MeasureSort(ResolvedAxis.Rows, "Sales", "Total Sales", "desc"),
+            }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // The label sort keeps its stated precedence...
+        Assert.True(
+            IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] DESC") < IndexOfKey(plan.Dax, "[__sortKey0] DESC"),
+            "the caller asked for the label sort first, so it must order before the measure keys");
+        // ...and the measure sort still contributes its per-level keys rather than vanishing.
+        Assert.Contains("\"__sortKey0\"", plan.Dax);
+        Assert.Contains("\"__sortKey1\"", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_TwoMeasureSortsOnSameAxis_BothContributeKeys()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0) },
+            totals: new TotalsFlags(true, false, true)) with
+        {
+            Sorts = new List<ResolvedSortItem>
+            {
+                MeasureSort(ResolvedAxis.Rows, "Sales", "Total Sales", "desc"),
+                MeasureSort(ResolvedAxis.Rows, "Sales", "Total Margin", "asc"),
+            }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains("[Total Sales]", plan.Dax);
+        Assert.Contains("[Total Margin]", plan.Dax);
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__sortKey0] DESC") < IndexOfKey(plan.Dax, "[__sortKey1] ASC"),
+            "the second measure sort must break ties left by the first, in caller order");
+    }
+
+    // Duplicate ORDER BY keys are dropped: a repeat can never break a tie its first
+    // occurrence did not, so emitting it twice would only lengthen the generated DAX.
+    [Fact]
+    public void Compile_SortRepeatingAFieldAlreadyKeyed_DoesNotEmitTheSameKeyTwice()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0) },
+            totals: new TotalsFlags(true, false, true)) with
+        {
+            Sorts = new List<ResolvedSortItem>
+            {
+                MeasureSort(ResolvedAxis.Rows, "Sales", "Total Sales", "desc"),
+                LabelSort(ResolvedAxis.Rows, "Product Category", "Product Category Name", "asc"),
+            }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        var orderByIndex = plan.Dax.IndexOf("ORDER BY", StringComparison.Ordinal);
+        var orderBy = plan.Dax.Substring(orderByIndex);
+        var occurrences = orderBy.Split("'Product Category'[Product Category Name]").Length - 1;
+        Assert.Equal(1, occurrences);
+    }
+}

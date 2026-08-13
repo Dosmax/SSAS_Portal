@@ -19,16 +19,24 @@ namespace SsasStudio.Infrastructure.Ssas.Dax;
 /// Top/Bottom"), architect decision summary:
 /// - Label sort: ORDER BY the same 'Table'[Column] reference already used in the
 ///   group-by list.
-/// - Measure sort: the measure's value is projected as an extra named SUMMARIZECOLUMNS
-///   expression ("__sortKeyN") computed as CALCULATE(measure, ALL(the OTHER axis's own
-///   columns), ...any Context Filter that also targets one of those OTHER axis columns)
-///   -- the measure aggregated across the OTHER axis while re-applying any of the
-///   query's own Context Filters that target that same axis, keeping the target axis's
-///   own group-by/filters intact. This keeps the sort key's value identical for every
-///   appearance of a given target-axis member regardless of which opposite-axis member a
-///   flat SUMMARIZECOLUMNS row belongs to (which the transformer's first-occurrence-based
-///   axis ordering depends on), while ensuring the sort key still reflects the same
-///   filtered data as the displayed cells.
+/// - Measure sort: ONE key per axis level, not one per member (TASK-0022). Level i's key
+///   is a named SUMMARIZECOLUMNS expression ("__sortKeyN") computed as
+///   CALCULATE(measure, ALL(the OTHER axis's columns AND this axis's DEEPER levels),
+///   ...any Context Filter that also targets one of those removed columns). Removing the
+///   other axis keeps one key per target-axis member regardless of how the opposite axis
+///   splits it; removing the deeper levels makes the key the ancestor's total, constant
+///   across a branch, so a branch travels with its root instead of scattering by its
+///   rows' individual values. Re-applying an overlapping Context Filter is required
+///   because ALL() would otherwise clear it and compute the key over unfiltered data.
+///   Every key is wrapped in IF(ISBLANK(measure), BLANK(), ...): SUMMARIZECOLUMNS drops a
+///   row only when EVERY extension column is blank, so an unguarded ancestor key would
+///   resurrect rows the unsorted query drops, making a sort change WHICH rows exist.
+/// - Structural ordering (TASK-0018): each level's ROLLUPADDISSUBTOTAL IsSubtotal flag is
+///   emitted DESC immediately BEFORE that level's own key, so a rollup precedes the rows
+///   it summarizes in both directions -- a rollup's own value column is BLANK, which
+///   sorts last under DESC, so a flag placed after the value would invert the structure.
+/// - Every explicit sort for an axis contributes, in the caller's order; duplicate keys
+///   are dropped because a repeat can never break a tie its first occurrence did not.
 /// </summary>
 public sealed class SsasDaxCompiler : IDaxCompiler
 {
@@ -217,49 +225,66 @@ public sealed class SsasDaxCompiler : IDaxCompiler
         // The deepest level removes only the other axis, so it is byte-identical to the
         // single key this used to emit -- the old behavior is the last element of the new
         // sequence, not a special case.
-        var measureSort = explicitSorts.FirstOrDefault(s => s.Kind != ResolvedSortKind.Label);
-        if (measureSort is not null)
+        // Every explicit sort for this axis contributes, in the caller's own order --
+        // QueryLimits.MaxSorts exists precisely because a compound multi-key sort is part of
+        // the contract. An earlier version of this method returned right after the first
+        // measure sort, which silently discarded any other sort on the same axis; a
+        // well-formed, already-validated request must never lose part of itself in silence.
+        //
+        // Duplicate keys are dropped rather than emitted twice: a key that already appears
+        // earlier can never break a tie the earlier occurrence did not, so re-emitting it
+        // would only lengthen the DAX. First occurrence wins, which is what preserves the
+        // caller's stated precedence.
+        var emitted = new HashSet<string>(StringComparer.Ordinal);
+        void AddKey(OrderKey key)
         {
-            var direction = measureSort.Direction == "desc" ? "DESC" : "ASC";
-            for (var i = 0; i < axisFields.Count; i++)
+            if (emitted.Add(key.Expression))
             {
-                if (SubtotalFlagKey(i) is { } levelFlag)
-                {
-                    keys.Add(levelFlag);
-                }
-
-                var removed = otherFields.Concat(axisFields.Skip(i + 1)).ToList();
-                var levelAlias = AddSortKeyColumn(measureSort.MemberName, removed, analysis.Filters, sortKeyArgs, outputColumns);
-                keys.Add(new OrderKey(Naming.AliasReaderName(levelAlias), direction));
-                keys.Add(new OrderKey(DaxIdentifierQuoting.QuoteColumn(axisFields[i].TableName, axisFields[i].MemberName), "ASC"));
-                coveredLabelFields.Add((axisFields[i].TableName, axisFields[i].MemberName));
+                keys.Add(key);
             }
-
-            return keys;
         }
 
         foreach (var sort in explicitSorts)
         {
             var direction = sort.Direction == "desc" ? "DESC" : "ASC";
-            coveredLabelFields.Add((sort.TableName, sort.MemberName));
 
-            // Structural key first, so an explicitly sorted level still keeps its own
-            // rollup ahead of its details in either direction. The user's chosen
-            // direction still decides the order of the members themselves.
-            var fieldIndex = IndexOfField(axisFields, sort.TableName, sort.MemberName);
-            if (fieldIndex >= 0 && SubtotalFlagKey(fieldIndex) is { } flag)
+            if (sort.Kind == ResolvedSortKind.Label)
             {
-                keys.Add(flag);
+                coveredLabelFields.Add((sort.TableName, sort.MemberName));
+
+                // Structural key first, so an explicitly sorted level still keeps its own
+                // rollup ahead of its details in either direction. The user's chosen
+                // direction still decides the order of the members themselves.
+                var fieldIndex = IndexOfField(axisFields, sort.TableName, sort.MemberName);
+                if (fieldIndex >= 0 && SubtotalFlagKey(fieldIndex) is { } flag)
+                {
+                    AddKey(flag);
+                }
+
+                AddKey(new OrderKey(DaxIdentifierQuoting.QuoteColumn(sort.TableName, sort.MemberName), direction));
+                continue;
             }
 
-            keys.Add(new OrderKey(DaxIdentifierQuoting.QuoteColumn(sort.TableName, sort.MemberName), direction));
+            for (var i = 0; i < axisFields.Count; i++)
+            {
+                if (SubtotalFlagKey(i) is { } levelFlag)
+                {
+                    AddKey(levelFlag);
+                }
+
+                var removed = otherFields.Concat(axisFields.Skip(i + 1)).ToList();
+                var levelAlias = AddSortKeyColumn(sort.MemberName, removed, analysis.Filters, sortKeyArgs, outputColumns);
+                AddKey(new OrderKey(Naming.AliasReaderName(levelAlias), direction));
+                AddKey(new OrderKey(DaxIdentifierQuoting.QuoteColumn(axisFields[i].TableName, axisFields[i].MemberName), "ASC"));
+                coveredLabelFields.Add((axisFields[i].TableName, axisFields[i].MemberName));
+            }
         }
 
         if (keys.Count == 0 && analysis.TopBottom is { } topBottom && topBottom.Target == axis)
         {
             var direction = topBottom.Direction == "top" ? "DESC" : "ASC";
             var alias = AddSortKeyColumn(topBottom.MeasureName, otherFields, analysis.Filters, sortKeyArgs, outputColumns);
-            keys.Add(new OrderKey(Naming.AliasReaderName(alias), direction));
+            AddKey(new OrderKey(Naming.AliasReaderName(alias), direction));
         }
 
         for (var i = 0; i < axisFields.Count; i++)
@@ -272,10 +297,10 @@ public sealed class SsasDaxCompiler : IDaxCompiler
 
             if (SubtotalFlagKey(i) is { } flag)
             {
-                keys.Add(flag);
+                AddKey(flag);
             }
 
-            keys.Add(new OrderKey(DaxIdentifierQuoting.QuoteColumn(field.TableName, field.MemberName), "ASC"));
+            AddKey(new OrderKey(DaxIdentifierQuoting.QuoteColumn(field.TableName, field.MemberName), "ASC"));
         }
 
         return keys;
