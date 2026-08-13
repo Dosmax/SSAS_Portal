@@ -62,9 +62,17 @@ All IDs are scoped to the selected model and checked against the caller's effect
 
 Every semantic gesture is an explicit command with enough data to invert:
 
-`AddAxisItem`, `MoveAxisItem`, `ReorderAxisItem`, `ReplaceAxisItem`, `RemoveAxisItem`, `ApplyFilter`, `ClearFilter`, `ChangeSort`, `ClearSort`, `SetTopBottom`, `ClearTopBottom`, `DrillDown`, `DrillUp`, `ToggleTotals`, `ToggleSuppression`, `ChangeFormat`, `SwapAxes`, `ResetWorkspace`.
+`AddAxisItem`, `MoveAxisItem`, `ReorderAxisItem`, `ReplaceAxisItem`, `RemoveAxisItem`, `ApplyFilter`, `ClearFilter`, `ChangeSort`, `ClearSort`, `SetTopBottom`, `ClearTopBottom`, `DrillDown`, `DrillUp`, `SetDrillCollapse`, `ToggleTotals`, `ToggleSuppression`, `ChangeFormat`, `SwapAxes`, `ResetWorkspace`.
 
 Undo/redo stores commands or before/after semantic snapshots; query results are excluded. MVP target: at least 20 actions.
+
+`SetDrillCollapse` replaces one axis's entire collapsed-key set in a single command. It
+backs the level-wise controls above the crosstab (Collapse all / one level out / one level
+in / Expand all), which would otherwise dispatch one `DrillDown` per member of the target
+level -- hundreds of commands, and hundreds of history entries, for a deep hierarchy. Its
+keys are authored from the current result by `features/crosstab/drillLevels.ts`, exactly
+like the per-member keys `DrillDown` carries, so it introduces no new kind of value into
+the state. It shares `DrillDown`/`DrillUp`'s client-only nature described next.
 
 `DrillDown`/`DrillUp` (TASK-0013) are the one exception to "shared by browser, API,
 persistence, undo/redo": collapsing a parent member down to its own subtotal row is a

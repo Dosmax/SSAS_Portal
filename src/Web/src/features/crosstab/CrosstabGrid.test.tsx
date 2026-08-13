@@ -359,9 +359,9 @@ describe("CrosstabGrid", () => {
 
     expect(screen.queryByRole("rowheader", { name: /Mountain/ })).not.toBeInTheDocument()
     // The subtotal row itself, and unrelated detail rows, remain visible.
-    expect(screen.getByRole("rowheader", { name: "Bikes" })).toBeInTheDocument()
+    expect(screen.getByRole("rowheader", { name: /^Bikes/ })).toBeInTheDocument()
     expect(screen.getByRole("rowheader", { name: /Jerseys/ })).toBeInTheDocument()
-    expect(screen.getAllByRole("rowheader", { name: "Grand Total" }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole("rowheader", { name: /^Grand Total/ }).length).toBeGreaterThan(0)
     expect(screen.getByRole("button", { name: /Expand Bikes/ })).toBeInTheDocument()
   })
 
@@ -430,7 +430,7 @@ describe("CrosstabGrid", () => {
     expect(screen.queryByRole("button", { name: /Expand/ })).not.toBeInTheDocument()
     // The genuinely-null field must never render the "Total" placeholder.
     expect(screen.queryByRole("rowheader", { name: "Total" })).not.toBeInTheDocument()
-    expect(screen.getByRole("rowheader", { name: "Bikes" })).toBeInTheDocument()
+    expect(screen.getByRole("rowheader", { name: /^Bikes/ })).toBeInTheDocument()
   })
 
   // Test gap (code-reviewer): virtualization threshold combined with an active mid-list
@@ -457,6 +457,11 @@ describe("CrosstabGrid", () => {
       <CrosstabGrid
         result={result}
         drill={{ collapsedRowKeys: ["Collapsed"], collapsedColumnKeys: [] }}
+        // Pinned to the tabular layout because the assertions below are tabular-layout
+        // facts: they read a PARENT value ("Cat0") off a detail row's header, which
+        // compact form deliberately never repeats. The remapping being tested is
+        // layout-independent; the compact equivalent is covered separately below.
+        rowLayout="tabular"
         onDrillDown={() => {}}
         onDrillUp={() => {}}
       />,
@@ -476,5 +481,255 @@ describe("CrosstabGrid", () => {
 
     const spacerRows = document.querySelectorAll('tr[aria-hidden="true"]')
     expect(spacerRows.length).toBeGreaterThan(0)
+  })
+})
+
+// Compact form: a nested row axis renders as ONE tree column instead of one grid column
+// per level, the way a spreadsheet pivot table's Compact Form does.
+//
+// The fixture below mirrors what the real server actually returns, verified against the
+// live SSAS instance: a depth-first pre-order walk (grand total, then each parent
+// immediately followed by its own descendants), with `values` carrying stable member keys
+// and `displayValues` the captions.
+describe("CrosstabGrid compact row layout", () => {
+  const ROW_FIELDS = [
+    { objectId: "level::Account::Account OCG::L1", caption: "Account OCG L1", dataType: "string" },
+    { objectId: "level::Account::Account OCG::L2", caption: "Account OCG L2", dataType: "string" },
+    { objectId: "level::Account::Account OCG::Account", caption: "Account OCG", dataType: "string" },
+  ]
+
+  // COMPENSATION > EMPLOYEE BENEFITS > two leaf accounts, plus a sibling parent.
+  const ROW_AXIS: AxisMember[] = [
+    member([null, null, null], { isSubtotal: true, isGrandTotal: true }),
+    member(["COMPENSATION", null, null], { isSubtotal: true }),
+    member(["COMPENSATION", "EMPLOYEE BENEFITS", null], { isSubtotal: true }),
+    member(["COMPENSATION", "EMPLOYEE BENEFITS", "3900041"]),
+    member(["COMPENSATION", "EMPLOYEE BENEFITS", "3900061"]),
+    member(["SUPPLIES", null, null], { isSubtotal: true }),
+    member(["SUPPLIES", "MEDICAL", null], { isSubtotal: true }),
+  ]
+
+  function compactResult(overrides?: Partial<QueryResult>): QueryResult {
+    return baseResult({
+      rowFields: ROW_FIELDS,
+      columnFields: [],
+      columnAxis: [],
+      rowAxis: ROW_AXIS,
+      cells: ROW_AXIS.map((_, i) => [[cell(i * 100, String(i * 100))]]),
+      ...overrides,
+    })
+  }
+
+  function renderCompact(props?: Partial<React.ComponentProps<typeof CrosstabGrid>>) {
+    const onDrillDown = vi.fn()
+    const onDrillUp = vi.fn()
+    render(
+      <CrosstabGrid
+        result={compactResult()}
+        drill={{ collapsedRowKeys: [], collapsedColumnKeys: [] }}
+        onDrillDown={onDrillDown}
+        onDrillUp={onDrillUp}
+        {...props}
+      />,
+    )
+    return { onDrillDown, onDrillUp }
+  }
+
+  it("renders one row-header column for the whole hierarchy, not one per level", () => {
+    renderCompact()
+
+    // The per-level column headings are gone; a single heading names the hierarchy the
+    // levels all belong to, read from the documented level:: object-ID scheme.
+    expect(screen.getByRole("columnheader", { name: "Account OCG" })).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "Account OCG L1" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "Account OCG L2" })).not.toBeInTheDocument()
+
+    // One row-header cell per row, never one per level.
+    const firstBodyRow = document.querySelectorAll("tbody tr")[0]
+    expect(firstBodyRow.querySelectorAll("th").length).toBe(1)
+  })
+
+  it("shows each member by its own deepest label and never repeats the parent", () => {
+    renderCompact()
+
+    expect(screen.getByRole("rowheader", { name: /COMPENSATION/ })).toBeInTheDocument()
+    expect(screen.getByRole("rowheader", { name: /EMPLOYEE BENEFITS/ })).toBeInTheDocument()
+    expect(screen.getByRole("rowheader", { name: /3900041/ })).toBeInTheDocument()
+
+    // The leaf's own header names ONLY the leaf -- its ancestors are the rows above it.
+    const leaf = screen.getByRole("rowheader", { name: /3900041/ })
+    expect(leaf.textContent).not.toMatch(/COMPENSATION/)
+    expect(leaf.textContent).not.toMatch(/EMPLOYEE BENEFITS/)
+  })
+
+  it("indents each level deeper than its parent", () => {
+    renderCompact()
+
+    const paddingOf = (name: RegExp) =>
+      Number.parseFloat((screen.getByRole("rowheader", { name }) as HTMLElement).style.paddingLeft)
+
+    const parent = paddingOf(/^COMPENSATION/)
+    const child = paddingOf(/^EMPLOYEE BENEFITS/)
+    const leaf = paddingOf(/3900041/)
+
+    expect(child).toBeGreaterThan(parent)
+    expect(leaf).toBeGreaterThan(child)
+  })
+
+  it("puts an expand control only on members that actually have children", () => {
+    renderCompact()
+
+    // COMPENSATION and EMPLOYEE BENEFITS have descendants in the axis.
+    expect(screen.getByRole("button", { name: "Collapse COMPENSATION" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Collapse EMPLOYEE BENEFITS" })).toBeInTheDocument()
+    // SUPPLIES > MEDICAL is a subtotal with nothing beneath it in this result, so it gets
+    // no control: an expand affordance that reveals nothing is worse than none.
+    expect(screen.queryByRole("button", { name: "Collapse MEDICAL" })).not.toBeInTheDocument()
+    // A leaf never gets one either.
+    expect(screen.queryByRole("button", { name: /3900041/ })).not.toBeInTheDocument()
+    // Nor does the grand total, whose collapse would hide the entire grid.
+    expect(screen.queryByRole("button", { name: /Grand Total/ })).not.toBeInTheDocument()
+  })
+
+  it("collapses by the member's stable key, not its caption", () => {
+    const { onDrillDown } = renderCompact()
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse EMPLOYEE BENEFITS" }))
+
+    // The key is the joined raw `values` prefix -- the semantic member keys -- so a model
+    // whose captions change (or repeat across branches) still collapses the right branch.
+    expect(onDrillDown).toHaveBeenCalledWith("rows", ["COMPENSATION", "EMPLOYEE BENEFITS"].join(String.fromCharCode(1)))
+  })
+
+  it("hides every descendant of a collapsed member, keeping the member itself visible", () => {
+    renderCompact({ drill: { collapsedRowKeys: ["COMPENSATION"], collapsedColumnKeys: [] } })
+
+    expect(screen.getByRole("rowheader", { name: /COMPENSATION/ })).toBeInTheDocument()
+    expect(screen.queryByRole("rowheader", { name: /EMPLOYEE BENEFITS/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("rowheader", { name: /3900041/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("rowheader", { name: /3900061/ })).not.toBeInTheDocument()
+    // A sibling branch is untouched.
+    expect(screen.getByRole("rowheader", { name: /SUPPLIES/ })).toBeInTheDocument()
+  })
+
+  it("exposes expansion state and depth to assistive tech", () => {
+    const { onDrillUp } = renderCompact({ drill: { collapsedRowKeys: ["COMPENSATION"], collapsedColumnKeys: [] } })
+
+    const toggle = screen.getByRole("button", { name: "Expand COMPENSATION" })
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    // Depth is stated in the row header's accessible name, since this is a real table,
+    // not a treegrid (see CrosstabGrid.tsx for why the role is not claimed).
+    expect(screen.getByRole("rowheader", { name: "COMPENSATION, level 1" })).toBeInTheDocument()
+
+    // A real <button>, so Enter/Space activation is the browser's own behavior; going
+    // through the same handler proves the wiring the keyboard path also uses.
+    fireEvent.click(toggle)
+    expect(onDrillUp).toHaveBeenCalledWith("rows", "COMPENSATION")
+  })
+
+  it("keeps SSAS totals in their own value columns, untouched by the layout", () => {
+    renderCompact()
+
+    // The grand-total row still carries the server's own value (index 0 of the fixture),
+    // and measures stay in the value column -- nothing here re-aggregates in the browser.
+    expect(screen.getByRole("rowheader", { name: /Grand Total/ })).toBeInTheDocument()
+    expect(screen.getByText("0")).toBeInTheDocument()
+    expect(screen.getByText("100")).toBeInTheDocument()
+  })
+
+  it("falls back to per-level columns when asked for the tabular layout", () => {
+    renderCompact({ rowLayout: "tabular" })
+
+    expect(screen.getByRole("columnheader", { name: "Account OCG L1" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "Account OCG L2" })).toBeInTheDocument()
+    const firstBodyRow = document.querySelectorAll("tbody tr")[0]
+    expect(firstBodyRow.querySelectorAll("th").length).toBe(3)
+  })
+
+  // Without subtotals SSAS returns no rollup members, so there is no parent row to nest
+  // anything under -- collapsing three fields into one column would just lose information.
+  it("falls back to per-level columns when the axis has no rollup members", () => {
+    const flat = compactResult({
+      rowAxis: [member(["COMPENSATION", "EMPLOYEE BENEFITS", "3900041"])],
+      cells: [[[cell(1, "1")]]],
+    })
+    render(<CrosstabGrid result={flat} />)
+
+    expect(screen.getByRole("columnheader", { name: "Account OCG L1" })).toBeInTheDocument()
+    expect(screen.getByRole("rowheader", { name: "COMPENSATION" })).toBeInTheDocument()
+  })
+
+  it("has no automated accessibility violations", async () => {
+    renderCompact()
+    expect(await axe(document.querySelector(".crosstab-grid__viewport") as HTMLElement)).toHaveNoViolations()
+  })
+})
+
+// The redundant ragged leaf, end to end through the grid. Compact draws the pair as one
+// row; Tabular is deliberately untouched, and so is the data every row still points at.
+describe("CrosstabGrid redundant ragged leaf", () => {
+  const ROW_FIELDS = [
+    { objectId: "level::Account::OCG::L1", caption: "L1", dataType: "string" },
+    { objectId: "level::Account::OCG::L2", caption: "L2", dataType: "string" },
+    { objectId: "level::Account::OCG::L3", caption: "L3", dataType: "string" },
+    { objectId: "level::Account::OCG::Account", caption: "Account", dataType: "string" },
+  ]
+
+  // ALL > AMORTIZED > 1509000 (named L3) > 1509000 (leaf repeating it), same value.
+  const AXIS: AxisMember[] = [
+    member([null, null, null, null], { isSubtotal: true, isGrandTotal: true }),
+    member(["ALL", null, null, null], { isSubtotal: true }),
+    member(["ALL", "AMORTIZED", null, null], { isSubtotal: true }),
+    member(["ALL", "AMORTIZED", "1509000", null], { isSubtotal: true }),
+    member(["ALL", "AMORTIZED", "1509000", "1509000"]),
+  ]
+
+  function raggedResult(leafRaw = 42) {
+    return baseResult({
+      rowFields: ROW_FIELDS,
+      columnFields: [],
+      columnAxis: [],
+      rowAxis: AXIS,
+      cells: [
+        [[cell(1000, "1,000")]],
+        [[cell(500, "500")]],
+        [[cell(42, "42")]],
+        [[cell(42, "42")]],
+        [[cell(leafRaw, String(leafRaw))]],
+      ],
+    })
+  }
+
+  it("draws the redundant pair as one row in Compact", () => {
+    render(<CrosstabGrid result={raggedResult()} />)
+
+    // "1509000" appears once, not twice.
+    expect(screen.getAllByRole("rowheader", { name: /1509000/ })).toHaveLength(1)
+    // At the parent's depth: the same indent as it would have had without the extra level.
+    const row = screen.getByRole("rowheader", { name: /1509000/ }) as HTMLElement
+    const amortized = screen.getByRole("rowheader", { name: /AMORTIZED/ }) as HTMLElement
+    expect(Number.parseFloat(row.style.paddingLeft)).toBeGreaterThan(Number.parseFloat(amortized.style.paddingLeft))
+    // No expand control: the surviving row is terminal.
+    expect(screen.queryByRole("button", { name: /1509000/ })).not.toBeInTheDocument()
+  })
+
+  it("keeps both rows when the leaf's value differs from its parent's", () => {
+    render(<CrosstabGrid result={raggedResult(999)} />)
+
+    expect(screen.getAllByRole("rowheader", { name: /1509000/ })).toHaveLength(2)
+  })
+
+  // 7. Tabular is semantically accurate and must not change: it still shows one column per
+  // level and both physical rows, because that layout is what a user picks to see the
+  // model exactly as the server returned it.
+  it("leaves the Tabular layout untouched", () => {
+    render(<CrosstabGrid result={raggedResult()} rowLayout="tabular" />)
+
+    expect(screen.getByRole("columnheader", { name: "L1" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "Account" })).toBeInTheDocument()
+    // Both the named L3 node and its repeating leaf are still drawn.
+    expect(screen.getAllByRole("rowheader", { name: /^1509000/ }).length).toBeGreaterThanOrEqual(2)
+    const bodyRows = document.querySelectorAll("tbody tr")
+    expect(bodyRows).toHaveLength(AXIS.length)
   })
 })

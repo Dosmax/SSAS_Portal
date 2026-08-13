@@ -221,6 +221,13 @@ export type AnalysisCommand =
   | { readonly type: "SwapAxes" }
   | { readonly type: "DrillDown"; readonly axis: SortableAxis; readonly key: string }
   | { readonly type: "DrillUp"; readonly axis: SortableAxis; readonly key: string }
+  // Replaces one axis's whole collapsed-key set in a single undoable step. Backs the
+  // level-wise "show N levels" controls (Collapse all / one level in / one level out /
+  // Expand all), which would otherwise have to dispatch one DrillDown per member of the
+  // target level -- hundreds of commands for a deep hierarchy. `keys` is authored by the
+  // caller from the CURRENT result (features/crosstab/drillLevels.ts), exactly like the
+  // per-member keys DrillDown carries, so this adds no new kind of value to the state.
+  | { readonly type: "SetDrillCollapse"; readonly axis: SortableAxis; readonly keys: readonly string[] }
 
 export interface CommandFailure {
   readonly ok: false
@@ -655,6 +662,23 @@ function applyCommandInner(
           ...definition,
           drill: { ...definition.drill, [field]: definition.drill[field].filter((key) => key !== command.key) },
         },
+      }
+    }
+
+    case "SetDrillCollapse": {
+      const field = command.axis === "rows" ? "collapsedRowKeys" : "collapsedColumnKeys"
+      const current = definition.drill[field]
+      // Deduplicated so a caller cannot grow the key list without bound by re-submitting,
+      // and order-normalized so the "already at this level" check below is a real
+      // set comparison rather than an array-order one.
+      const next = [...new Set(command.keys)].sort()
+      const unchanged = current.length === next.length && [...current].sort().every((key, i) => key === next[i])
+      if (unchanged) {
+        return { ok: false, reason: "The axis is already showing these levels." }
+      }
+      return {
+        ok: true,
+        definition: { ...definition, drill: { ...definition.drill, [field]: next } },
       }
     }
 

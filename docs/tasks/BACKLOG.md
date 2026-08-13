@@ -41,6 +41,27 @@
   logging). Full distributed tracing/metrics (OpenTelemetry/APM platform choice) remains
   open, but is a Production-ready-gate decision, not a Pilot-ready blocker.
 
+## Open
+
+- **TASK-0018 — Define the default row/column axis ordering when no explicit sort is
+  active.** `SUMMARIZECOLUMNS` + `ROLLUPADDISSUBTOTAL` is compiled without an `ORDER BY`
+  unless the user asked for a sort, and DAX guarantees no order in that case. Measured
+  against the real server (`IncomeStatementsCube`, Account OCG Hierarchy): rollup and
+  detail rows arrive interleaved, depths in arrival order `6 4 0 2 3 1 5 1 2 4 5 3 6 ...`.
+  The Compact tree builder (`src/Web/src/features/crosstab/compactRows.ts`) already groups
+  members into a real parent-before-children arrangement, but it deliberately preserves the
+  RECEIVED order among siblings so that an explicit sort still wins — which means sibling
+  order is currently non-deterministic when there is no explicit sort. Two runs of the same
+  analysis can legitimately list the same siblings differently, and Tabular layout and
+  exports inherit the same non-determinism.
+  Scope: decide the expected ordering contract first (natural key order per level? the
+  hierarchy's own `ordinal`? a documented default `ORDER BY`?), then implement. Do NOT
+  change the compiled DAX before that contract is agreed — an `ORDER BY` added to every
+  query has a real cost at the row counts this project now allows (100,000 visible axis
+  members), and the right answer may be a client-side sort instead.
+  Raised by the Compact-layout investigation; see `docs/CHANGELOG.md` "Blank rows in the
+  Compact layout".
+
 ## User-requested features (beyond original backlog)
 
 - ~~TASK-0017 — Hierarchy/Level browsing and "Run Query" button.~~ Done, see

@@ -32,6 +32,13 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { AxisMember, CellValue, QueryResult } from "../../api/types"
 import type { DrillState, SortableAxis } from "../../state/analysisState"
 import { useWindowedList } from "../explorer/useWindowedList"
+import {
+  collapseKeyFor,
+  hasCollapsibleLevels,
+  isHiddenByCollapse,
+  subtotalBoundary,
+} from "./drillLevels"
+import { buildCompactRows } from "./compactRows"
 import "./crosstab.css"
 
 const ROW_HEIGHT = 32
@@ -41,6 +48,12 @@ const ROW_HEIGHT = 32
 // resize handle, making similarly-prefixed columns indistinguishable at a glance. Both
 // still just defaults -- ColumnResizeHandle lets the user resize either narrower or wider.
 const ROW_HEADER_COLUMN_WIDTH = 190
+// Compact form's single tree column: wide enough for a deep indent plus a real caption.
+const COMPACT_ROW_HEADER_COLUMN_WIDTH = 340
+// Indent step per hierarchy level, and the width reserved for the expand/collapse control
+// so a leaf's caption still lines up under a sibling parent's caption.
+const COMPACT_INDENT_STEP = 16
+const COMPACT_TOGGLE_WIDTH = 18
 // Root cause of the horizontal-scroll column-overlap bug: with the default
 // `table-layout: auto`, a <th>/<td>'s width/min-width/max-width are only HINTS to the
 // browser's column-sizing algorithm, not hard constraints -- when the table's own
@@ -57,7 +70,6 @@ const ROW_HEADER_COLUMN_WIDTH = 190
 const MEASURE_COLUMN_DEFAULT_WIDTH = 170
 const MIN_COLUMN_WIDTH = 60
 const RESIZE_KEYBOARD_STEP = 16
-const DRILL_KEY_SEPARATOR = "\u0001"
 
 // A pointer-drag or ArrowLeft/ArrowRight-on-focus column-resize handle, placed at the
 // right edge of a header cell. Column widths are purely client-side rendering state (not
@@ -130,11 +142,18 @@ function ColumnResizeHandle(props: { readonly currentWidth?: number; readonly on
   )
 }
 
+export type RowLayout = "compact" | "tabular"
+
 export interface CrosstabGridProps {
   readonly result: QueryResult
   readonly drill?: DrillState
   readonly onDrillDown?: (axis: SortableAxis, key: string) => void
   readonly onDrillUp?: (axis: SortableAxis, key: string) => void
+  // "compact" (default) renders a nested row axis as a single tree column, the way a
+  // spreadsheet pivot table's Compact Form does. "tabular" keeps one grid column per row
+  // field. Purely presentational: both render the same members, the same server totals,
+  // and share the same drill state.
+  readonly rowLayout?: RowLayout
 }
 
 const EMPTY_DRILL: DrillState = { collapsedRowKeys: [], collapsedColumnKeys: [] }
@@ -151,28 +170,28 @@ function rowHeaderLabel(member: AxisMember, fieldIndex: number): string {
   return member.displayValues[fieldIndex] ?? ""
 }
 
-// Count of a member own leading not-rolled-up fields: for a full detail member this
-// equals its field count; for a subtotal it is the index of the first rolled-up field;
-// for the grand total it is 0. Derived from member.rolledUpFields (explicit per-field
-// server signal), NOT from value nullness -- a genuinely-null detail-level value must not
-// be mistaken for a subtotal-rollup boundary.
-function subtotalBoundary(member: AxisMember): number {
-  const idx = member.rolledUpFields.findIndex((rolledUp) => rolledUp)
-  return idx === -1 ? member.values.length : idx
-}
-
-function collapseKeyFor(member: AxisMember): string {
-  return member.values.slice(0, subtotalBoundary(member)).join(DRILL_KEY_SEPARATOR)
-}
-
-function isHiddenByCollapse(member: AxisMember, collapsedKeys: ReadonlySet<string>): boolean {
-  if (collapsedKeys.size === 0) return false
-  const boundary = subtotalBoundary(member)
-  for (let len = 1; len < boundary; len += 1) {
-    const prefix = member.values.slice(0, len)
-    if (collapsedKeys.has(prefix.join(DRILL_KEY_SEPARATOR))) return true
+// The single compact column's heading. When every row field is a level of the SAME
+// hierarchy -- the case this layout exists for -- that hierarchy's own name is the honest
+// heading. `level::Table::Hierarchy::Level` is the documented object-ID scheme authored by
+// state/metadataIndex.ts and re-derived server-side by AnalysisValidator, so reading the
+// hierarchy segment here is using a contract, not guessing at a string. Anything else
+// (plain columns, or levels from two different hierarchies) falls back to naming the
+// fields it actually merged.
+function compactColumnHeading(rowFields: QueryResult["rowFields"]): string {
+  const hierarchies = new Set<string>()
+  for (const field of rowFields) {
+    const parts = field.objectId.split("::")
+    if (parts[0] !== "level" || parts.length < 4) {
+      hierarchies.clear()
+      break
+    }
+    hierarchies.add(parts[1] + "::" + parts[2])
   }
-  return false
+  if (hierarchies.size === 1) {
+    const only = [...hierarchies][0]
+    return only.slice(only.indexOf("::") + 2)
+  }
+  return rowFields.map((field) => field.caption).join(" / ")
 }
 
 export function CrosstabGrid(props: CrosstabGridProps) {
@@ -182,6 +201,17 @@ export function CrosstabGrid(props: CrosstabGridProps) {
   const measureCount = Math.max(1, result.measures.length)
   const columnHeaderRowCount = result.columnFields.length + 1
 
+  // Compact form needs BOTH a nested axis and the rollup members that make a parent row
+  // exist. With subtotals off there is no parent to nest anything under, so a single
+  // column would collapse distinct fields into one ambiguous label -- fall back to the
+  // per-field columns instead of rendering something misleading.
+  const rowAxisHasRollups = useMemo(
+    () => hasCollapsibleLevels(result.rowAxis, rowFieldCount),
+    [result.rowAxis, rowFieldCount],
+  )
+  const compactRows = (props.rowLayout ?? "compact") === "compact" && rowFieldCount > 1 && rowAxisHasRollups
+  const rowHeaderColumnCount = compactRows ? 1 : rowFieldCount
+
   // Sparse: only fields/columns the user has actually dragged/keyboard-resized get an
   // entry; everything else falls back to ROW_HEADER_COLUMN_WIDTH (row fields) or the
   // browser's own content-based auto width (data/measure columns, key
@@ -189,7 +219,11 @@ export function CrosstabGrid(props: CrosstabGridProps) {
   const [rowHeaderWidths, setRowHeaderWidths] = useState<Record<number, number>>({})
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({})
 
-  const rowHeaderWidthFor = (fieldIndex: number) => rowHeaderWidths[fieldIndex] ?? ROW_HEADER_COLUMN_WIDTH
+  // Compact form carries every level's labels plus their indentation in ONE column, so it
+  // starts wider than a single per-field column would. Still just a default: the resize
+  // handle works the same either way.
+  const rowHeaderWidthFor = (fieldIndex: number) =>
+    rowHeaderWidths[fieldIndex] ?? (compactRows ? COMPACT_ROW_HEADER_COLUMN_WIDTH : ROW_HEADER_COLUMN_WIDTH)
   const setRowHeaderWidth = (fieldIndex: number, width: number) =>
     setRowHeaderWidths((prev) => ({ ...prev, [fieldIndex]: width }))
   const setColumnWidth = (key: string, width: number) => setColumnWidths((prev) => ({ ...prev, [key]: width }))
@@ -201,21 +235,35 @@ export function CrosstabGrid(props: CrosstabGridProps) {
   const rowHeaderLefts = useMemo(() => {
     const lefts: number[] = []
     let acc = 0
-    for (let fieldIndex = 0; fieldIndex < rowFieldCount; fieldIndex += 1) {
+    for (let fieldIndex = 0; fieldIndex < rowHeaderColumnCount; fieldIndex += 1) {
       lefts.push(acc)
       acc += rowHeaderWidthFor(fieldIndex)
     }
     return lefts
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rowFieldCount, rowHeaderWidths])
-  const totalRowHeaderWidth = rowHeaderLefts.length > 0 ? rowHeaderLefts[rowHeaderLefts.length - 1] + rowHeaderWidthFor(rowFieldCount - 1) : 0
+  }, [rowHeaderColumnCount, rowHeaderWidths])
+  const totalRowHeaderWidth = rowHeaderLefts.length > 0 ? rowHeaderLefts[rowHeaderLefts.length - 1] + rowHeaderWidthFor(rowHeaderColumnCount - 1) : 0
 
   const collapsedRowKeys = useMemo(() => new Set(drill.collapsedRowKeys), [drill.collapsedRowKeys])
   const collapsedColumnKeys = useMemo(() => new Set(drill.collapsedColumnKeys), [drill.collapsedColumnKeys])
 
+  // Compact layout does not walk the axis array: the server returns rollup and detail rows
+  // in no particular order, and a ragged hierarchy pads unused levels with blanks. Both are
+  // resolved once, into an ordered, blank-compressed tree. See compactRows.ts.
+  const compactTree = useMemo(
+    () => (compactRows ? buildCompactRows(result.rowAxis, collapsedRowKeys, result.cells) : []),
+    [compactRows, result.rowAxis, collapsedRowKeys, result.cells],
+  )
+
+  // Which original rows are drawn, and in what order. Compact takes both from the tree
+  // (which has already applied the collapse set); tabular keeps the axis's own order and
+  // filters it by prefix, exactly as before.
   const visibleRowIndices = useMemo(
-    () => result.rowAxis.map((_, i) => i).filter((i) => !isHiddenByCollapse(result.rowAxis[i], collapsedRowKeys)),
-    [result.rowAxis, collapsedRowKeys],
+    () =>
+      compactRows
+        ? compactTree.map((row) => row.originalIndex)
+        : result.rowAxis.map((_, i) => i).filter((i) => !isHiddenByCollapse(result.rowAxis[i], collapsedRowKeys)),
+    [compactRows, compactTree, result.rowAxis, collapsedRowKeys],
   )
   const visibleRows = useMemo(() => visibleRowIndices.map((i) => result.rowAxis[i]), [visibleRowIndices, result.rowAxis])
 
@@ -274,7 +322,7 @@ export function CrosstabGrid(props: CrosstabGridProps) {
             row-header field, then one per (displayColumns x measure) leaf, in exactly
             the iteration order the header row and every body row below also use. */}
         <colgroup>
-          {Array.from({ length: rowFieldCount }).map((_, fieldIndex) => (
+          {Array.from({ length: rowHeaderColumnCount }).map((_, fieldIndex) => (
             <col key={fieldIndex} style={{ width: rowHeaderWidthFor(fieldIndex) }} />
           ))}
           {displayColumns.flatMap((_member, columnIndex) =>
@@ -291,7 +339,7 @@ export function CrosstabGrid(props: CrosstabGridProps) {
             <tr key={field.objectId} style={{ height: ROW_HEIGHT }}>
               <th
                 scope="col"
-                colSpan={rowFieldCount}
+                colSpan={rowHeaderColumnCount}
                 className="crosstab-grid__corner"
                 style={{ top: fieldIndex * ROW_HEIGHT, left: 0, width: totalRowHeaderWidth }}
                 aria-hidden={fieldIndex !== 0}
@@ -328,8 +376,10 @@ export function CrosstabGrid(props: CrosstabGridProps) {
             </tr>
           ))}
           <tr style={{ height: ROW_HEIGHT }}>
-            {Array.from({ length: rowFieldCount }).map((_, fieldIndex) => {
-              const label = result.rowFields[fieldIndex]?.caption ?? "Total"
+            {Array.from({ length: rowHeaderColumnCount }).map((_, fieldIndex) => {
+              const label = compactRows
+                ? compactColumnHeading(result.rowFields)
+                : (result.rowFields[fieldIndex]?.caption ?? "Total")
               const width = rowHeaderWidthFor(fieldIndex)
               return (
                 <th
@@ -374,47 +424,99 @@ export function CrosstabGrid(props: CrosstabGridProps) {
         <tbody>
           {topPadding > 0 && (
             <tr aria-hidden="true" style={{ height: topPadding }}>
-              <td colSpan={rowFieldCount + totalLeafColumns} />
+              <td colSpan={rowHeaderColumnCount + totalLeafColumns} />
             </tr>
           )}
           {visibleItems.map(({ item: rowMember, index: visibleRowIndex }) => {
             const originalRowIndex = visibleRowIndices[visibleRowIndex]
             return (
               <tr key={originalRowIndex} style={{ height: ROW_HEIGHT }}>
-                {Array.from({ length: rowFieldCount }).map((_, fieldIndex) => {
-                  const boundary = subtotalBoundary(rowMember)
-                  const showToggle = rowMember.isSubtotal && !rowMember.isGrandTotal && fieldIndex === boundary - 1
-                  const key = collapseKeyFor(rowMember)
-                  const collapsed = collapsedRowKeys.has(key)
-                  const fieldWidth = rowHeaderWidthFor(fieldIndex)
-                  return (
-                    <th
-                      key={fieldIndex}
-                      scope="row"
-                      className={cellClassNames("crosstab-grid__row-header", rowMember.isSubtotal, rowMember.isGrandTotal)}
-                      style={{
-                        left: rowHeaderLefts[fieldIndex],
-                        paddingLeft: 8 + fieldIndex * 14,
-                        width: fieldWidth,
-                        minWidth: fieldWidth,
-                        maxWidth: fieldWidth,
-                      }}
-                      title={rowHeaderLabel(rowMember, fieldIndex)}
-                    >
-                      {showToggle && (
-                        <button
-                          type="button"
-                          className="crosstab-grid__drill-toggle"
-                          aria-label={(collapsed ? "Expand " : "Collapse ") + rowHeaderLabel(rowMember, fieldIndex)}
-                          onClick={() => handleToggleRow(rowMember)}
+                {compactRows
+                  ? (() => {
+                      // One tree cell for the whole nested axis. Everything positional --
+                      // caption, depth, whether there is anything to expand -- comes from
+                      // the arranged tree, never from the member's physical level index,
+                      // which a ragged hierarchy inflates with blank padding levels.
+                      const treeRow = compactTree[visibleRowIndex]
+                      const label = treeRow.label
+                      const key = treeRow.collapseKey
+                      const showToggle = !rowMember.isGrandTotal && treeRow.hasChildren
+                      const collapsed = collapsedRowKeys.has(key)
+                      const fieldWidth = rowHeaderWidthFor(0)
+                      const indent = 8 + treeRow.depth * COMPACT_INDENT_STEP
+                      // The tabular layout shows a member's depth positionally -- which
+                      // column its label sits in. Compact form has one column, so depth has
+                      // to be stated instead. It goes in the accessible NAME rather than
+                      // aria-level, which ARIA only supports on treegrid rows: this table
+                      // does not implement the treegrid keyboard model, and claiming the
+                      // role without it would promise navigation that does not exist.
+                      const accessibleName = `${label}, level ${treeRow.depth + 1}`
+                      return (
+                        <th
+                          scope="row"
+                          className={cellClassNames("crosstab-grid__row-header", rowMember.isSubtotal, rowMember.isGrandTotal)}
+                          style={{
+                            left: 0,
+                            // A leaf reserves the toggle's own width so its caption lines
+                            // up with the captions of sibling rows that do have one.
+                            paddingLeft: indent + (showToggle ? 0 : COMPACT_TOGGLE_WIDTH),
+                            width: fieldWidth,
+                            minWidth: fieldWidth,
+                            maxWidth: fieldWidth,
+                          }}
+                          title={label}
+                          aria-label={accessibleName}
                         >
-                          <span aria-hidden="true">{collapsed ? "+" : "-"}</span>
-                        </button>
-                      )}
-                      {rowHeaderLabel(rowMember, fieldIndex)}
-                    </th>
-                  )
-                })}
+                          {showToggle && (
+                            <button
+                              type="button"
+                              className="crosstab-grid__drill-toggle"
+                              aria-label={(collapsed ? "Expand " : "Collapse ") + label}
+                              aria-expanded={!collapsed}
+                              onClick={() => handleToggleRow(rowMember)}
+                            >
+                              <span aria-hidden="true">{collapsed ? "+" : "-"}</span>
+                            </button>
+                          )}
+                          <span className="crosstab-grid__tree-caption">{label}</span>
+                        </th>
+                      )
+                    })()
+                  : Array.from({ length: rowHeaderColumnCount }).map((_, fieldIndex) => {
+                      const boundary = subtotalBoundary(rowMember)
+                      const showToggle = rowMember.isSubtotal && !rowMember.isGrandTotal && fieldIndex === boundary - 1
+                      const key = collapseKeyFor(rowMember)
+                      const collapsed = collapsedRowKeys.has(key)
+                      const fieldWidth = rowHeaderWidthFor(fieldIndex)
+                      return (
+                        <th
+                          key={fieldIndex}
+                          scope="row"
+                          className={cellClassNames("crosstab-grid__row-header", rowMember.isSubtotal, rowMember.isGrandTotal)}
+                          style={{
+                            left: rowHeaderLefts[fieldIndex],
+                            paddingLeft: 8 + fieldIndex * 14,
+                            width: fieldWidth,
+                            minWidth: fieldWidth,
+                            maxWidth: fieldWidth,
+                          }}
+                          title={rowHeaderLabel(rowMember, fieldIndex)}
+                        >
+                          {showToggle && (
+                            <button
+                              type="button"
+                              className="crosstab-grid__drill-toggle"
+                              aria-label={(collapsed ? "Expand " : "Collapse ") + rowHeaderLabel(rowMember, fieldIndex)}
+                              aria-expanded={!collapsed}
+                              onClick={() => handleToggleRow(rowMember)}
+                            >
+                              <span aria-hidden="true">{collapsed ? "+" : "-"}</span>
+                            </button>
+                          )}
+                          {rowHeaderLabel(rowMember, fieldIndex)}
+                        </th>
+                      )
+                    })}
                 {displayColumnOriginalIndices.flatMap((originalColumnIndex, columnPosition) => {
                   const columnCells: CellValue[] = result.cells[originalRowIndex]?.[originalColumnIndex] ?? []
                   const columnMember = displayColumns[columnPosition]
@@ -444,7 +546,7 @@ export function CrosstabGrid(props: CrosstabGridProps) {
           })}
           {bottomPadding > 0 && (
             <tr aria-hidden="true" style={{ height: bottomPadding }}>
-              <td colSpan={rowFieldCount + totalLeafColumns} />
+              <td colSpan={rowHeaderColumnCount + totalLeafColumns} />
             </tr>
           )}
         </tbody>

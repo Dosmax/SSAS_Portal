@@ -230,3 +230,16 @@
   background: var(--panel-bg, #f7f8fa);
   border-color: var(--border, #d1d5db);
 }
+
+/* Compact form's tree caption. The cell's own padding-left carries the indent (computed
+   per member's depth in CrosstabGrid.tsx), so this only has to keep a long caption on one
+   line and ellipsis it rather than growing the row's height and breaking the uniform
+   ROW_HEIGHT the virtualization depends on. */
+.crosstab-grid__tree-caption {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

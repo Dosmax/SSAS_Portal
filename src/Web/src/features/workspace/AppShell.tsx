@@ -16,7 +16,9 @@ import { ActionMenu } from "../common/ActionMenu"
 import { AxisShelves, type ReplaceTarget } from "../shelves/AxisShelves"
 import { MemberPicker } from "../shelves/MemberPicker"
 import { ModelExplorer } from "../explorer/ModelExplorer"
-import { CrosstabGrid } from "../crosstab/CrosstabGrid"
+import { CrosstabGrid, type RowLayout } from "../crosstab/CrosstabGrid"
+import { DrillLevelControls } from "../crosstab/DrillLevelControls"
+import { collapseKeysForLevel, hasCollapsibleLevels } from "../crosstab/drillLevels"
 import { AnalysisSettingsPanel } from "./AnalysisSettingsPanel"
 import { NamePromptDialog } from "./NamePromptDialog"
 import { OpenAnalysisDialog } from "./OpenAnalysisDialog"
@@ -111,6 +113,10 @@ function commandAnnouncement(type: string): string | null {
       return "Group collapsed."
     case "DrillUp":
       return "Group expanded."
+    // Deliberately generic: the level-control caller composes the precise "Rows showing
+    // level 2 of 11." text and pre-empts this via nextCommandAnnouncementRef.
+    case "SetDrillCollapse":
+      return "Levels changed."
     case "Undo":
       return "Undo."
     case "Redo":
@@ -119,6 +125,14 @@ function commandAnnouncement(type: string): string | null {
       return null
   }
 }
+
+// At how many levels a dropped hierarchy counts as "deep": expensive enough that running
+// it must be an explicit act rather than a side effect of the drop. Measured end to end
+// against the target SSAS server (IncomeStatementsCube, one measure): 11 levels with
+// subtotals is 14,408 rows / 7.1 MB / ~17 s (Department) and 40,088 rows / 16.0 MB / ~29 s
+// (Project), against 104 rows / ~1.5 s for a 3-level hierarchy. 7 is the first level count
+// past what the axis cap itself used to allow (QueryLimits.MaxFieldsPerAxis was 6).
+const DEEP_HIERARCHY_LEVELS = 7
 
 export function AppShell() {
   const [connections, setConnections] = useState<ConnectionProfile[]>([])
@@ -146,6 +160,16 @@ export function AppShell() {
   // lastAppliedCount to announce skips honestly ("4 added, 1 skipped") rather than
   // claiming everything landed.
   const pendingBatchCountRef = useRef<number | null>(null)
+  // Extra sentence appended to the batch announcement above, for a batch that ALSO changed
+  // something outside the shelves (today: a deep-hierarchy insert suspending Auto-run).
+  // Kept separate from nextCommandAnnouncementRef because the batch path must keep its own
+  // honest "N added, M skipped" accounting rather than being replaced wholesale.
+  const pendingBatchNoteRef = useRef<string | null>(null)
+  // Which axis to collapse to its top level the next time a result arrives. Set by a
+  // deep-hierarchy insert, which cannot compute collapse keys at insert time: the keys are
+  // derived from the result's own axis members, and with Auto-run suspended that result is
+  // several seconds and one explicit Run Query away.
+  const collapseAxisOnNextResultRef = useRef<SortableAxis | null>(null)
 
   // Save/open/rename/duplicate/delete with ETag (TASK-0014). `savedAnalysis` is which
   // server-side record (if any) the current workspace corresponds to; null means "never
@@ -243,6 +267,27 @@ export function AppShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query.result, query.status])
 
+  // Lands a just-inserted deep hierarchy collapsed at its top level. Deferred to here
+  // rather than done at insert time because collapse keys are derived from the result's
+  // own axis members, which do not exist until the query the insert deliberately did NOT
+  // auto-run has actually been run. Fires once (the ref is cleared unconditionally) and
+  // only when the axis really did come back nested, so a hierarchy the server rejected or
+  // trimmed never leaves the request armed for some later, unrelated result.
+  useEffect(() => {
+    const axis = collapseAxisOnNextResultRef.current
+    const result = query.result
+    if (!axis || !result || query.status === "loading" || query.status === "refreshing") return
+    collapseAxisOnNextResultRef.current = null
+    const members = axis === "rows" ? result.rowAxis : result.columnAxis
+    const fieldCount = axis === "rows" ? result.rowFields.length : result.columnFields.length
+    if (fieldCount < 2 || !hasCollapsibleLevels(members, fieldCount)) return
+    const keys = collapseKeysForLevel(members, fieldCount, 1)
+    if (keys.length === 0) return
+    nextCommandAnnouncementRef.current = `${axis === "rows" ? "Rows" : "Columns"} collapsed to level 1 of ${fieldCount}.`
+    history.dispatchCommand({ type: "SetDrillCollapse", axis, keys })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query.result, query.status])
+
   useEffect(() => {
     // Both refs are read AND cleared before the lastCommandType guard, so a gesture that
     // applied nothing can never leave stale per-gesture context behind for the next one.
@@ -250,15 +295,17 @@ export function AppShell() {
     nextCommandAnnouncementRef.current = null
     const requested = pendingBatchCountRef.current
     pendingBatchCountRef.current = null
+    const note = pendingBatchNoteRef.current
+    pendingBatchNoteRef.current = null
     if (!history.lastCommandType) return
     if (requested !== null) {
       const applied = history.lastAppliedCount
       const skipped = requested - applied
-      announce(
+      const base =
         skipped > 0
           ? `${applied} item${applied === 1 ? "" : "s"} added, ${skipped} skipped (already on that shelf or not allowed there).`
-          : `${applied} item${applied === 1 ? "" : "s"} added.`,
-      )
+          : `${applied} item${applied === 1 ? "" : "s"} added.`
+      announce(note ? base + note : base)
       return
     }
     const text = override ?? commandAnnouncement(history.lastCommandType)
@@ -382,6 +429,35 @@ export function AppShell() {
 
   const handleInsertManyOnAxis = (axis: AxisName, objectIds: readonly string[]) =>
     handleInsertMany(objectIds.map((objectId) => ({ axis, objectId })))
+
+  // A whole SSAS hierarchy dropped (or menu-inserted) on Rows/Columns: every one of its
+  // levels, outermost first, in ONE undoable gesture. Per-level validation still runs
+  // individually in the reducer, so a level whose underlying column is already on that
+  // axis is skipped rather than duplicated, and the batch announcement reports the skip.
+  //
+  // A deep hierarchy is expensive enough to fetch (see DEEP_HIERARCHY_LEVELS) that the
+  // insert must not silently trigger it: Auto-run is suspended so the user chooses when to
+  // run, and the axis is collapsed to its top level as soon as the result does arrive, so
+  // a 40,000-row hierarchy lands readable instead of fully expanded.
+  const handleInsertHierarchy = (axis: AxisName, hierarchy: { readonly caption: string; readonly objectIds: readonly string[] }) => {
+    if (hierarchy.objectIds.length === 0) return
+    const isDeep = hierarchy.objectIds.length >= DEEP_HIERARCHY_LEVELS
+    if (isDeep && (axis === "rows" || axis === "columns")) {
+      setAutoRun(false)
+      collapseAxisOnNextResultRef.current = axis
+    }
+    pendingBatchNoteRef.current = isDeep
+      ? ` Auto-run paused for this deep hierarchy; press Run Query when ready.`
+      : null
+    handleInsertMany(hierarchy.objectIds.map((objectId) => ({ axis, objectId })))
+  }
+
+  // Level-wise expand/collapse from the crosstab's per-axis level controls. One
+  // SetDrillCollapse command is one undo step regardless of how many members the level
+  // collapses, which is why the controls do not dispatch a DrillDown per member.
+  const handleSetDrillLevel = (axis: SortableAxis, keys: readonly string[]) => {
+    history.dispatchCommand({ type: "SetDrillCollapse", axis, keys })
+  }
 
   const handleReplace = (objectId: string) => {
     if (!replaceTarget) return
@@ -665,6 +741,7 @@ export function AppShell() {
               onDescribe={handleDescribe}
               onInsertMember={handleInsertMember}
               onInsertMany={handleInsertMany}
+              onInsertHierarchy={handleInsertHierarchy}
               onInsertMembers={handleInsertMembers}
             />
           </div>
@@ -708,6 +785,7 @@ export function AppShell() {
                 onEditFilter={handleEditFilter}
                 onAddMember={handleInsertMember}
                 onAddMany={handleInsertManyOnAxis}
+                onAddHierarchy={handleInsertHierarchy}
                 onAddMembers={handleInsertMembers}
               />
             )}
@@ -719,6 +797,7 @@ export function AppShell() {
             drill={history.definition.drill}
             onDrillDown={(axis, key) => history.dispatchCommand({ type: "DrillDown", axis, key })}
             onDrillUp={(axis, key) => history.dispatchCommand({ type: "DrillUp", axis, key })}
+            onSetDrillLevel={handleSetDrillLevel}
           />
         </div>
 
@@ -836,8 +915,13 @@ function CrosstabPanel(props: {
   readonly drill: DrillState
   readonly onDrillDown: (axis: SortableAxis, key: string) => void
   readonly onDrillUp: (axis: SortableAxis, key: string) => void
+  readonly onSetDrillLevel: (axis: SortableAxis, keys: readonly string[]) => void
 }) {
-  const { hasModel, isQueryable, query, drill, onDrillDown, onDrillUp } = props
+  const { hasModel, isQueryable, query, drill, onDrillDown, onDrillUp, onSetDrillLevel } = props
+  // Presentation only, so it lives here as transient UI state rather than in the canonical
+  // AnalysisDefinition -- same reasoning as CrosstabGrid's column widths. Compact is the
+  // default: a nested row axis reads as a tree, the way a pivot table's Compact Form does.
+  const [rowLayout, setRowLayout] = useState<RowLayout>("compact")
 
   if (!hasModel) {
     return (
@@ -906,12 +990,57 @@ function CrosstabPanel(props: {
           ))}
         </div>
       )}
+      {!isEmptyResult && (query.result.rowFields.length > 1 || query.result.columnFields.length > 1) && (
+        <div className="crosstab-panel__levels">
+          {query.result.rowFields.length > 1 && (
+            <div className="drill-levels" role="group" aria-label="Rows layout">
+              <span className="drill-levels__title">Rows layout</span>
+              <button
+                type="button"
+                className="button--ghost drill-levels__button"
+                aria-pressed={rowLayout === "compact"}
+                onClick={() => setRowLayout("compact")}
+              >
+                Compact
+              </button>
+              <button
+                type="button"
+                className="button--ghost drill-levels__button"
+                aria-pressed={rowLayout === "tabular"}
+                onClick={() => setRowLayout("tabular")}
+              >
+                Tabular
+              </button>
+            </div>
+          )}
+          <DrillLevelControls
+            axis="rows"
+            members={query.result.rowAxis}
+            fieldCount={query.result.rowFields.length}
+            collapsedKeys={drill.collapsedRowKeys}
+            onSetLevel={onSetDrillLevel}
+          />
+          <DrillLevelControls
+            axis="columns"
+            members={query.result.columnAxis}
+            fieldCount={query.result.columnFields.length}
+            collapsedKeys={drill.collapsedColumnKeys}
+            onSetLevel={onSetDrillLevel}
+          />
+        </div>
+      )}
       {isEmptyResult ? (
         <div className="crosstab-placeholder" role="status">
           No results for the current filters.
         </div>
       ) : (
-        <CrosstabGrid result={query.result} drill={drill} onDrillDown={onDrillDown} onDrillUp={onDrillUp} />
+        <CrosstabGrid
+          result={query.result}
+          drill={drill}
+          rowLayout={rowLayout}
+          onDrillDown={onDrillDown}
+          onDrillUp={onDrillUp}
+        />
       )}
     </div>
   )

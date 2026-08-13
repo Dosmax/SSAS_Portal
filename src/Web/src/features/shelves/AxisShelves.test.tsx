@@ -510,3 +510,80 @@ describe("AxisShelves batch drops", () => {
     expect(onInvalidDrop).toHaveBeenCalledWith("Values can only be dropped on Context Filters.")
   })
 })
+
+// A whole hierarchy dropped from the Model Explorer. Its own payload, not the
+// multi-selection batch: a hierarchy is an ordered drill path, which only means something
+// as axis nesting, so the axis rule differs from a plain batch's.
+describe("AxisShelves hierarchy drop", () => {
+  const HIERARCHY = {
+    caption: "Geo",
+    objectIds: ["level::Geography::Geo::Country", "level::Geography::Geo::State"],
+  }
+
+  function renderShelves(props: Partial<React.ComponentProps<typeof AxisShelves>>) {
+    render(
+      <AxisShelves
+        definition={createEmptyDefinition("model-1")}
+        describe={describe_}
+        dispatchCommand={noop}
+        replaceTarget={null}
+        onArmReplace={noop}
+        onCancelReplace={noop}
+        onInvalidDrop={noop}
+        {...props}
+      />,
+    )
+  }
+
+  function dropHierarchyOn(shelfTitle: string) {
+    const shelf = screen.getByText(shelfTitle).closest(".shelf") as HTMLElement
+    const payload = JSON.stringify(HIERARCHY)
+    fireEvent.drop(shelf, {
+      dataTransfer: { getData: (type: string) => (type === "application/x-ssas-hierarchy" ? payload : "") },
+    })
+  }
+
+  it("passes the whole hierarchy through on Rows, in level order", () => {
+    const onAddHierarchy = vi.fn()
+    renderShelves({ onAddHierarchy })
+
+    dropHierarchyOn("Rows")
+
+    expect(onAddHierarchy).toHaveBeenCalledTimes(1)
+    expect(onAddHierarchy).toHaveBeenCalledWith("rows", HIERARCHY)
+  })
+
+  it("works the same on Columns", () => {
+    const onAddHierarchy = vi.fn()
+    renderShelves({ onAddHierarchy })
+
+    dropHierarchyOn("Columns")
+
+    expect(onAddHierarchy).toHaveBeenCalledWith("columns", HIERARCHY)
+  })
+
+  // Regression guard for the class of bug this file has already seen once with member
+  // batches: an unhandled payload silently falling through every branch, so the user gets
+  // no feedback at all about why nothing happened.
+  it("refuses a hierarchy on Context Filters and Measures, with a stated reason", () => {
+    const onAddHierarchy = vi.fn()
+    const onInvalidDrop = vi.fn()
+    renderShelves({ onAddHierarchy, onInvalidDrop })
+
+    dropHierarchyOn("Context Filters")
+    dropHierarchyOn("Measures")
+
+    expect(onAddHierarchy).not.toHaveBeenCalled()
+    expect(onInvalidDrop).toHaveBeenCalledTimes(2)
+    expect(onInvalidDrop).toHaveBeenLastCalledWith("A hierarchy can only be dropped on Rows or Columns.")
+  })
+
+  it("falls back to the plain batch insert when no hierarchy handler is wired", () => {
+    const onAddMany = vi.fn()
+    renderShelves({ onAddMany })
+
+    dropHierarchyOn("Rows")
+
+    expect(onAddMany).toHaveBeenCalledWith("rows", HIERARCHY.objectIds)
+  })
+})

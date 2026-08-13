@@ -613,7 +613,7 @@ describe("ModelExplorer column member browsing", () => {
     await screen.findByRole("treeitem", { name: /^Seattle/ })
 
     await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
-    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ }))
+    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy/ }))
 
     let resolveYear: (value: MemberSearchResponse) => void = () => {}
     mockedSearchMembers.mockImplementationOnce(
@@ -658,7 +658,7 @@ describe("ModelExplorer hierarchy and level browsing", () => {
     )
 
     await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
-    const hierarchyRow = screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ })
+    const hierarchyRow = screen.getByRole("treeitem", { name: /Calendar, hierarchy/ })
     expect(hierarchyRow).toHaveAttribute("aria-level", "2")
     expect(hierarchyRow).toHaveAttribute("aria-expanded", "false")
     expect(screen.queryByRole("treeitem", { name: /Year, level, Calendar/ })).not.toBeInTheDocument()
@@ -688,7 +688,7 @@ describe("ModelExplorer hierarchy and level browsing", () => {
     )
 
     await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
-    const hierarchyRow = screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ })
+    const hierarchyRow = screen.getByRole("treeitem", { name: /Calendar, hierarchy/ })
     hierarchyRow.focus()
     await user.keyboard("{ArrowRight}")
     expect(screen.getByRole("treeitem", { name: /Year, level, Calendar/ })).toBeInTheDocument()
@@ -717,7 +717,7 @@ describe("ModelExplorer hierarchy and level browsing", () => {
     )
 
     await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
-    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ }))
+    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy/ }))
     const levelLeaf = screen.getByRole("treeitem", { name: /Year, level, Calendar/ })
     levelLeaf.focus()
     await user.keyboard("{Enter}")
@@ -743,7 +743,7 @@ describe("ModelExplorer hierarchy and level browsing", () => {
     )
 
     await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
-    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ }))
+    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy/ }))
     await user.click(screen.getByRole("button", { name: /Expand Year values/ }))
 
     expect(mockedSearchMembers).toHaveBeenCalledWith("model-1", "column::Date::CalendarYear", undefined, 50)
@@ -769,7 +769,7 @@ describe("ModelExplorer hierarchy and level browsing", () => {
     )
 
     await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
-    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ }))
+    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy/ }))
     await user.click(screen.getByRole("button", { name: /Expand Year values/ }))
 
     const seattle = await screen.findByRole("treeitem", { name: /^Seattle/ })
@@ -800,7 +800,7 @@ describe("ModelExplorer hierarchy and level browsing", () => {
     )
 
     await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
-    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ }))
+    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy/ }))
     await user.click(screen.getByRole("button", { name: /Expand Year values/ }))
 
     const seattle = await screen.findByRole("treeitem", { name: /^Seattle/ })
@@ -825,7 +825,7 @@ describe("ModelExplorer hierarchy and level browsing", () => {
     )
 
     await user.click(screen.getByRole("treeitem", { name: /^Date$/ }))
-    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy, Date/ }))
+    await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy/ }))
     await user.click(screen.getByRole("button", { name: /Expand Year values/ }))
     await screen.findByRole("treeitem", { name: /^Seattle/ })
 
@@ -1213,5 +1213,136 @@ describe("ModelExplorer selection does not break single-object gestures", () => 
 
     expect(onInsert).toHaveBeenCalledTimes(1)
     expect(onInsert).toHaveBeenCalledWith("rows", "column::Date::CalendarYear")
+  })
+})
+
+// Dragging a whole hierarchy onto Rows/Columns instead of picking its levels one by one.
+// The hierarchy node used to be a pure container (expand/collapse only), which forced the
+// level-at-a-time workflow this covers the fix for.
+describe("ModelExplorer whole-hierarchy insert", () => {
+  // Three levels, deliberately declared out of ordinal order in `levels` so a test can
+  // prove the insert preserves the hierarchy's own level order rather than reordering.
+  function metadataWithDeepHierarchy(): ModelMetadata {
+    return {
+      modelId: "model-1",
+      cubeName: "Model",
+      retrievedAtUtc: "2026-08-02T00:00:00Z",
+      tables: [
+        {
+          name: "Geography",
+          isVisible: true,
+          columns: [
+            { name: "CountryName", dataType: "String", isVisible: true },
+            { name: "StateName", dataType: "String", isVisible: true },
+            { name: "CityName", dataType: "String", isVisible: true },
+          ],
+          measures: [],
+          hierarchies: [
+            {
+              name: "Geo",
+              isVisible: true,
+              levels: [
+                { name: "Country", isVisible: true, ordinal: 0, columnName: "CountryName", dataType: "String" },
+                { name: "State", isVisible: true, ordinal: 1, columnName: "StateName", dataType: "String" },
+                { name: "City", isVisible: true, ordinal: 2, columnName: "CityName", dataType: "String" },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+  }
+
+  const EXPECTED_LEVEL_IDS = [
+    "level::Geography::Geo::Country",
+    "level::Geography::Geo::State",
+    "level::Geography::Geo::City",
+  ]
+
+  async function renderWithHierarchy(props?: Partial<React.ComponentProps<typeof ModelExplorer>>) {
+    const user = userEvent.setup()
+    render(
+      <ModelExplorer
+        index={buildExplorerIndex(metadataWithDeepHierarchy())}
+        status="ready"
+        errorMessage={null}
+        onInsert={noop}
+        replaceTarget={null}
+        onReplace={noop}
+        onCancelReplace={noop}
+        onDescribe={noop}
+        onInsertMember={noop}
+        {...props}
+      />,
+    )
+    await user.click(screen.getByRole("treeitem", { name: /^Geography$/ }))
+    return { user, hierarchyRow: screen.getByRole("treeitem", { name: /Geo, hierarchy/ }) }
+  }
+
+  it("drags the whole hierarchy as one payload, levels outermost first", async () => {
+    const { hierarchyRow } = await renderWithHierarchy()
+
+    const setData = vi.fn()
+    fireEvent.dragStart(hierarchyRow, { dataTransfer: { setData, effectAllowed: "" } })
+
+    expect(setData).toHaveBeenCalledTimes(1)
+    expect(setData).toHaveBeenCalledWith(
+      "application/x-ssas-hierarchy",
+      JSON.stringify({ caption: "Geo", objectIds: EXPECTED_LEVEL_IDS }),
+    )
+  })
+
+  it("states the level count in the row's accessible name, not only in the count badge", async () => {
+    const { hierarchyRow } = await renderWithHierarchy()
+    expect(hierarchyRow).toHaveAccessibleName(/Geo, hierarchy, 3 levels, Geography/)
+  })
+
+  it("offers the same insert without a pointer, via the row's own menu", async () => {
+    const onInsertHierarchy = vi.fn()
+    const { user } = await renderWithHierarchy({ onInsertHierarchy })
+
+    await user.click(screen.getByRole("button", { name: /Actions for Geo hierarchy/ }))
+    await user.click(screen.getByRole("menuitem", { name: "Add all 3 levels to Columns" }))
+
+    expect(onInsertHierarchy).toHaveBeenCalledTimes(1)
+    expect(onInsertHierarchy).toHaveBeenCalledWith("columns", { caption: "Geo", objectIds: EXPECTED_LEVEL_IDS })
+  })
+
+  it("offers Rows and Columns only -- a drill path is not a filter", async () => {
+    const { user } = await renderWithHierarchy({ onInsertHierarchy: vi.fn() })
+
+    await user.click(screen.getByRole("button", { name: /Actions for Geo hierarchy/ }))
+
+    expect(screen.getByRole("menuitem", { name: "Add all 3 levels to Rows" })).toBeInTheDocument()
+    expect(screen.getByRole("menuitem", { name: "Add all 3 levels to Columns" })).toBeInTheDocument()
+    expect(screen.queryByRole("menuitem", { name: /Context Filters/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("menuitem", { name: /Measures/ })).not.toBeInTheDocument()
+  })
+
+  it("falls back to a plain batch insert when no hierarchy handler is wired", async () => {
+    const onInsertMany = vi.fn()
+    const { user } = await renderWithHierarchy({ onInsertMany })
+
+    await user.click(screen.getByRole("button", { name: /Actions for Geo hierarchy/ }))
+    await user.click(screen.getByRole("menuitem", { name: "Add all 3 levels to Rows" }))
+
+    expect(onInsertMany).toHaveBeenCalledWith(EXPECTED_LEVEL_IDS.map((objectId) => ({ axis: "rows", objectId })))
+  })
+
+  it("still expands and collapses on click, so the row keeps its container behavior", async () => {
+    const { user, hierarchyRow } = await renderWithHierarchy()
+
+    expect(hierarchyRow).toHaveAttribute("aria-expanded", "false")
+    await user.click(hierarchyRow)
+    expect(hierarchyRow).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByRole("treeitem", { name: /Country, level, Geo/ })).toBeInTheDocument()
+  })
+
+  it("opening the row menu does not also toggle the hierarchy", async () => {
+    const { user, hierarchyRow } = await renderWithHierarchy({ onInsertHierarchy: vi.fn() })
+
+    await user.click(screen.getByRole("button", { name: /Actions for Geo hierarchy/ }))
+
+    expect(hierarchyRow).toHaveAttribute("aria-expanded", "false")
   })
 })

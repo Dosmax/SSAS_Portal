@@ -35,6 +35,16 @@ export interface ExplorerMemberBatchDragPayload {
   readonly dataType: string
 }
 
+// A whole hierarchy dragged from the Model Explorer: all of its levels, outermost first.
+// Written as its own payload rather than reusing the multi-selection batch above because
+// the two mean different things -- a batch is "these unrelated fields the user picked",
+// a hierarchy is "this ordered drill path", which only makes sense on Rows or Columns and
+// is the one insert that can be deep enough to be worth suspending Auto-run for.
+export interface ExplorerHierarchyDragPayload {
+  readonly caption: string
+  readonly objectIds: readonly string[]
+}
+
 export interface ShelfDragPayload {
   readonly objectId: string
   readonly fromAxis: AxisName
@@ -58,6 +68,9 @@ export interface ShelfProps {
   // Batch equivalents of onAdd/onAddMember for a multi-selection drag. Optional: without
   // them a batch drop degrades to adding just the row under the pointer, never nothing.
   readonly onAddMany?: (objectIds: readonly string[]) => void
+  // A whole hierarchy dropped on this shelf. Only wired for the rows/columns axes; a
+  // hierarchy dropped anywhere else is an invalid drop, reported rather than ignored.
+  readonly onAddHierarchy?: (hierarchy: ExplorerHierarchyDragPayload) => void
   readonly onAddMembers?: (objectId: string, members: readonly MemberValue[], dataType: string) => void
   // Only meaningful for the filters axis; Shelf passes it straight through per chip.
   readonly onEditFilter?: (objectId: string) => void
@@ -74,6 +87,7 @@ const SHELF_MIME = "application/x-ssas-shelf-item"
 const MEMBER_MIME = "application/x-ssas-member"
 const EXPLORER_BATCH_MIME = "application/x-ssas-object-batch"
 const MEMBER_BATCH_MIME = "application/x-ssas-member-batch"
+const HIERARCHY_MIME = "application/x-ssas-hierarchy"
 
 export function Shelf(props: ShelfProps) {
   const {
@@ -94,6 +108,7 @@ export function Shelf(props: ShelfProps) {
     onEditFilter,
     onAddMember,
     onAddMany,
+    onAddHierarchy,
     onAddMembers,
     extraMenuItemsFor,
   } = props
@@ -136,6 +151,26 @@ export function Shelf(props: ShelfProps) {
         }
       } catch {
         onInvalidDrop("Could not read the dropped item.")
+      }
+      return
+    }
+    // A hierarchy drag, checked BEFORE the object payloads it is written alongside: the
+    // axis rule is the hierarchy's own ("an ordered drill path only means something on
+    // Rows or Columns"), so gating on the handler instead would let a hierarchy dropped on
+    // Measures silently fall through to the batch branch and land as loose fields.
+    const hierarchyPayload = event.dataTransfer.getData(HIERARCHY_MIME)
+    if (hierarchyPayload) {
+      if (axis !== "rows" && axis !== "columns") {
+        onInvalidDrop("A hierarchy can only be dropped on Rows or Columns.")
+        return
+      }
+      try {
+        const parsed = JSON.parse(hierarchyPayload) as ExplorerHierarchyDragPayload
+        if (onAddHierarchy) onAddHierarchy(parsed)
+        else if (onAddMany) onAddMany(parsed.objectIds)
+        else for (const objectId of parsed.objectIds) onAdd(objectId)
+      } catch {
+        onInvalidDrop("Could not read the dropped hierarchy.")
       }
       return
     }

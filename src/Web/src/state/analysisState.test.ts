@@ -672,6 +672,75 @@ describe("applyAnalysisCommand DrillDown / DrillUp", () => {
   })
 })
 
+describe("applyAnalysisCommand SetDrillCollapse", () => {
+  it("replaces one axis's whole collapsed set, leaving the other axis untouched", () => {
+    const columnCollapsed = applyAnalysisCommand(
+      empty(),
+      { type: "DrillDown", axis: "columns", key: "Bikes" },
+      authorization,
+    )
+    if (!columnCollapsed.ok) throw new Error("setup failed")
+
+    const rowsToLevel1 = applyAnalysisCommand(
+      columnCollapsed.definition,
+      { type: "SetDrillCollapse", axis: "rows", keys: ["Canada", "USA"] },
+      authorization,
+    )
+    expect(rowsToLevel1.ok).toBe(true)
+    if (!rowsToLevel1.ok) throw new Error("setup failed")
+    expect(rowsToLevel1.definition.drill.collapsedRowKeys).toEqual(["Canada", "USA"])
+    expect(rowsToLevel1.definition.drill.collapsedColumnKeys).toEqual(["Bikes"])
+
+    // "Expand all" is the same command with an empty key set -- not a separate concept.
+    const expandAll = applyAnalysisCommand(
+      rowsToLevel1.definition,
+      { type: "SetDrillCollapse", axis: "rows", keys: [] },
+      authorization,
+    )
+    expect(expandAll.ok).toBe(true)
+    if (expandAll.ok) {
+      expect(expandAll.definition.drill.collapsedRowKeys).toEqual([])
+      expect(expandAll.definition.drill.collapsedColumnKeys).toEqual(["Bikes"])
+    }
+  })
+
+  it("deduplicates keys and rejects a set that changes nothing, whatever order it arrives in", () => {
+    const first = applyAnalysisCommand(
+      empty(),
+      { type: "SetDrillCollapse", axis: "rows", keys: ["USA", "Canada", "USA"] },
+      authorization,
+    )
+    expect(first.ok).toBe(true)
+    if (!first.ok) throw new Error("setup failed")
+    expect(first.definition.drill.collapsedRowKeys).toEqual(["Canada", "USA"])
+
+    const sameSetDifferentOrder = applyAnalysisCommand(
+      first.definition,
+      { type: "SetDrillCollapse", axis: "rows", keys: ["USA", "Canada"] },
+      authorization,
+    )
+    expect(sameSetDifferentOrder.ok).toBe(false)
+  })
+
+  it("survives finalizeDefinition, which only clears drill on a field or totals change", () => {
+    const rowed = applyAnalysisCommand(
+      empty(),
+      { type: "AddAxisItem", axis: "rows", objectId: "column::Date::CalendarYear" },
+      authorization,
+    )
+    if (!rowed.ok) throw new Error("setup failed")
+    const collapsed = applyAnalysisCommand(
+      rowed.definition,
+      { type: "SetDrillCollapse", axis: "rows", keys: ["2012"] },
+      authorization,
+    )
+    expect(collapsed.ok).toBe(true)
+    if (collapsed.ok) {
+      expect(collapsed.definition.drill.collapsedRowKeys).toEqual(["2012"])
+    }
+  })
+})
+
 describe("finalizeDefinition (via applyAnalysisCommand)", () => {
   it("prunes a sort whose field is removed from its axis", () => {
     const rowed = applyAnalysisCommand(

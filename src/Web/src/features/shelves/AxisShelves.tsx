@@ -31,6 +31,7 @@ export interface AxisShelvesProps {
   // Multi-selection drops (Model Explorer Ctrl/Shift+click). Each is applied as one
   // undoable gesture by the caller, not one per item.
   readonly onAddMany?: (axis: AxisName, objectIds: readonly string[]) => void
+  readonly onAddHierarchy?: (axis: AxisName, hierarchy: { readonly caption: string; readonly objectIds: readonly string[] }) => void
   readonly onAddMembers?: (objectId: string, members: readonly MemberValue[], dataType: string) => void
 }
 
@@ -117,6 +118,7 @@ export function AxisShelves(props: AxisShelvesProps) {
     onEditFilter,
     onAddMember,
     onAddMany,
+    onAddHierarchy,
     onAddMembers,
   } = props
 
@@ -183,6 +185,7 @@ export function AxisShelves(props: AxisShelvesProps) {
           onEditFilter={shelf.axis === "filters" ? onEditFilter : undefined}
           onAddMember={shelf.axis === "filters" ? onAddMember : undefined}
           onAddMany={onAddMany ? (objectIds) => onAddMany(shelf.axis, objectIds) : undefined}
+          onAddHierarchy={onAddHierarchy ? (hierarchy) => onAddHierarchy(shelf.axis, hierarchy) : undefined}
           onAddMembers={shelf.axis === "filters" ? onAddMembers : undefined}
           extraMenuItemsFor={extraMenuItemsFor(shelf.axis)}
         />

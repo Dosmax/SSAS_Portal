@@ -30,7 +30,17 @@ public sealed class QueryLimits
 
     public int MaxVisibleAxisItems { get; set; } = 100_000;
     public int MaxMeasures { get; set; } = 10;
-    public int MaxFieldsPerAxis { get; set; } = 6;
+
+    /// <summary>Maximum fields on one axis. Raised 6 -> 12 so a whole SSAS hierarchy can be
+    /// dropped on Rows/Columns in one gesture: the deepest real hierarchies measured on the
+    /// target server are 11 levels (Department/Project/Responsibility/Account Admin), which
+    /// the previous cap of 6 rejected outright. Measured end to end against that server
+    /// (IncomeStatementsCube, one measure): 11 levels with subtotals returns 14,408 rows /
+    /// 7.1 MB in ~17 s (Department) and 40,088 rows / 16.0 MB in ~29 s (Project); the same
+    /// 11 levels WITHOUT subtotals is 2,114 rows / 1.2 MB in ~10 s. Deep-hierarchy inserts
+    /// are therefore deliberate, not automatic, in the client (it suspends Auto-run on the
+    /// gesture). Keep in sync with src/Api/appsettings.json.</summary>
+    public int MaxFieldsPerAxis { get; set; } = 12;
     public int MaxConcurrentInteractiveQueriesPerUser { get; set; } = 2;
     public int MetadataCacheMinutes { get; set; } = 15;
 

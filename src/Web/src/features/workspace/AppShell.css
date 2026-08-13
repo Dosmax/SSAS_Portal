@@ -374,6 +374,19 @@
   padding-inline-start: 36px;
 }
 
+/* How many levels a hierarchy would insert. aria-hidden in the markup: the row's own
+   aria-label already states the level count in words, so this is a glanceable repeat, not
+   the only carrier. */
+.model-explorer__hierarchy-count {
+  flex: none;
+  font-size: var(--fs-caption, 12px);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted, #54657a);
+  background: var(--panel-bg-dark, #e8ecf1);
+  border-radius: var(--radius-pill, 999px);
+  padding: 0 6px;
+}
+
 .model-explorer__row:focus-visible,
 .shelf-chip:focus-visible,
 .action-menu__trigger:focus-visible {
@@ -782,6 +795,53 @@
 
 .crosstab-panel__banner--warning p + p {
   margin-top: 4px;
+}
+
+/* Level-wise expand/collapse bar above the grid (one group per nested axis). Quiet by
+   design: these are navigation commands over an already-fetched result, never the
+   surface's primary action, so every button is .button--ghost and nothing here is teal. */
+.crosstab-panel__levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+}
+
+.drill-levels {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border: 1px solid var(--border, #dde3e9);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg, #ffffff);
+}
+
+.drill-levels__title {
+  font-size: var(--fs-label, 11px);
+  letter-spacing: var(--tracking-label, 0.1em);
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--muted, #54657a);
+  margin-right: 6px;
+}
+
+.drill-levels__button {
+  padding: 4px 8px;
+  font-size: var(--fs-caption, 12px);
+}
+
+.drill-levels__status {
+  font-size: var(--fs-caption, 12px);
+  color: var(--muted, #54657a);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.drill-levels__hint {
+  font-size: var(--fs-caption, 12px);
+  color: var(--muted, #54657a);
+  margin-left: 4px;
 }
 
 .app-shell__properties {

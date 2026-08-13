@@ -37,6 +37,13 @@ export interface ModelExplorerProps {
   // correct but costs one undo step per item.
   readonly onInsertMany?: (items: readonly { readonly axis: AxisName; readonly objectId: string }[]) => void
   readonly onInsertMembers?: (objectId: string, members: readonly MemberValue[], dataType: string) => void
+  // A whole hierarchy inserted in one gesture (drag, or its row menu's Add to Rows/
+  // Columns). Optional: without it the hierarchy row still drags, and the shelf falls back
+  // to its plain batch insert, which loses only the deep-hierarchy handling.
+  readonly onInsertHierarchy?: (
+    axis: AxisName,
+    hierarchy: { readonly caption: string; readonly objectIds: readonly string[] },
+  ) => void
 }
 
 // Multi-selection (Ctrl/Cmd+click, Shift+click range, Space, Shift+Arrow) over the rows a
@@ -87,6 +94,20 @@ const ROW_HEIGHT = 32
 
 function eligibleAxesFor(kind: ExplorerObjectKind): readonly AxisName[] {
   return kind === "measure" ? ["measures"] : ["rows", "columns", "filters"]
+}
+
+// Where a WHOLE hierarchy can go. Narrower than eligibleAxesFor("level") on purpose: an
+// individual level is an ordinary field and can also filter, but a hierarchy is an ordered
+// drill path, which only means something as axis nesting.
+const HIERARCHY_AXES: readonly AxisName[] = ["rows", "columns"]
+
+// Outermost level first -- the axis nesting order IS the hierarchy's own level order, so
+// this must never be sorted or deduplicated here.
+function hierarchyDragPayload(hierarchy: ExplorerHierarchyNode): {
+  readonly caption: string
+  readonly objectIds: readonly string[]
+} {
+  return { caption: hierarchy.caption, objectIds: hierarchy.levels.map((level) => level.objectId) }
 }
 
 // Narrows the tree to one kind of object. Complements the free-text search above it:
@@ -179,6 +200,7 @@ export function ModelExplorer(props: ModelExplorerProps) {
     onInsertMember,
     onInsertMany,
     onInsertMembers,
+    onInsertHierarchy,
   } = props
   const [query, setQuery] = useState("")
   const [kindFilter, setKindFilter] = useState<KindFilter>("all")
@@ -470,6 +492,22 @@ export function ModelExplorer(props: ModelExplorerProps) {
     }
   }
 
+  // A hierarchy drag carries ONLY its own payload -- deliberately not the object/batch
+  // payloads a leaf drag writes. Those mean "insert these fields"; a shelf that accepted
+  // both would have no way to tell a hierarchy drop from an ordinary multi-field drop, and
+  // would lose the axis restriction and the deep-hierarchy handling that go with it.
+  const setHierarchyDragPayload = (event: React.DragEvent, hierarchy: ExplorerHierarchyNode) => {
+    event.dataTransfer.effectAllowed = "copy"
+    event.dataTransfer.setData("application/x-ssas-hierarchy", JSON.stringify(hierarchyDragPayload(hierarchy)))
+  }
+
+  const insertHierarchy = (axis: AxisName, hierarchy: ExplorerHierarchyNode) => {
+    const payload = hierarchyDragPayload(hierarchy)
+    if (onInsertHierarchy) onInsertHierarchy(axis, payload)
+    else if (onInsertMany) onInsertMany(payload.objectIds.map((objectId) => ({ axis, objectId })))
+    else for (const objectId of payload.objectIds) onInsert(axis, objectId)
+  }
+
   const toggleTable = (tableId: string) => {
     setExpanded((current) => {
       const next = new Set(current)
@@ -749,6 +787,7 @@ export function ModelExplorer(props: ModelExplorerProps) {
             }
 
             if (row.kind === "hierarchy") {
+              const levelCount = row.hierarchy.levels.length
               return (
                 <div
                   key={key}
@@ -759,8 +798,10 @@ export function ModelExplorer(props: ModelExplorerProps) {
                   ref={(node) => {
                     rowRefs.current[key] = node
                   }}
+                  draggable
+                  onDragStart={(event) => setHierarchyDragPayload(event, row.hierarchy)}
                   className="model-explorer__row model-explorer__row--hierarchy"
-                  aria-label={`${row.hierarchy.caption}, hierarchy, ${row.tableCaption}`}
+                  aria-label={`${row.hierarchy.caption}, hierarchy, ${levelCount} level${levelCount === 1 ? "" : "s"}, ${row.tableCaption}`}
                   onClick={() => toggleHierarchy(row.hierarchy.id)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
@@ -781,7 +822,25 @@ export function ModelExplorer(props: ModelExplorerProps) {
                     }
                   }}
                 >
-                  <span aria-hidden="true">{row.expanded ? "▾" : "▸"}</span> {row.hierarchy.caption}
+                  <span aria-hidden="true">{row.expanded ? "▾" : "▸"}</span>
+                  <span className="model-explorer__leaf-caption">{row.hierarchy.caption}</span>
+                  <span className="model-explorer__hierarchy-count" aria-hidden="true">
+                    {levelCount}
+                  </span>
+                  {/* Keyboard/pointer parity for the row's own drag: the same "insert the
+                      whole hierarchy" action, reachable without a pointer. The wrapper
+                      stops the click from also reaching the row, whose click toggles
+                      expansion. */}
+                  <span onClick={(event) => event.stopPropagation()}>
+                    <ActionMenu
+                      label={`Actions for ${row.hierarchy.caption} hierarchy`}
+                      items={HIERARCHY_AXES.map((axis) => ({
+                        key: axis,
+                        label: `Add all ${levelCount} levels to ${axisLabel(axis)}`,
+                        onSelect: () => insertHierarchy(axis, row.hierarchy),
+                      }))}
+                    />
+                  </span>
                 </div>
               )
             }
