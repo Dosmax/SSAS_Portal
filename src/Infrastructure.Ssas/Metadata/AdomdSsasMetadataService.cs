@@ -154,9 +154,10 @@ public sealed class AdomdSsasMetadataService : ISsasMetadataService
 
         var result = new Dictionary<int, List<ColumnMetadata>>();
         var byId = new Dictionary<int, (int TableId, ColumnMetadata Column)>();
+        var sortTargets = new List<(int ColumnId, int TableId, int SortById)>();
 
         using var command = new AdomdCommand(
-            "SELECT [ID],[TableID],[ExplicitName],[InferredName],[ExplicitDataType],[InferredDataType],[IsHidden],[Type] FROM $SYSTEM.TMSCHEMA_COLUMNS",
+            "SELECT [ID],[TableID],[ExplicitName],[InferredName],[ExplicitDataType],[InferredDataType],[IsHidden],[Type],[SortByColumnID] FROM $SYSTEM.TMSCHEMA_COLUMNS",
             connection);
         using var reader = command.ExecuteReader();
         while (reader.Read())
@@ -209,7 +210,23 @@ public sealed class AdomdSsasMetadataService : ISsasMetadataService
             var column = new ColumnMetadata(name, dataType, isVisible);
             list.Add(column);
             byId[id] = (tableId, column);
+
+            // TASK-0021: kept for the second pass below. SortByColumnID points at another
+            // column's ID, which cannot be resolved while that column may still be unread.
+            var sortByRaw = reader["SortByColumnID"];
+            if (sortByRaw is not null && sortByRaw is not DBNull)
+            {
+                var sortById = Convert.ToInt32(sortByRaw);
+                if (sortById != 0)
+                {
+                    // Every rejection rule lives in SortByColumnResolver, so the fail-closed
+                    // behavior has one place to read and one place to test.
+                    sortTargets.Add((id, tableId, sortById));
+                }
+            }
         }
+
+        SortByColumnResolver.Resolve(sortTargets, result, byId);
 
         return (result, byId);
     }

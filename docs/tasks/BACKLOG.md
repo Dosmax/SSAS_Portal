@@ -98,7 +98,9 @@
   fragments; a real-SSAS proof on `Account OCG Hierarchy`.
   **Manual:** sort by `Actual` and confirm each parent keeps its own children beneath it.
 
-- **TASK-0021 — Model-defined semantic ordering (Sort By Column).**
+- ~~**TASK-0021 — Model-defined semantic ordering (Sort By Column).**~~ Implemented,
+  pending PO validation; see `docs/tasks/TASK-0021-model-defined-semantic-ordering.md`.
+  Original entry kept below for its discovery notes.
   **User problem:** month names, fiscal periods, and any label whose alphabetical order is
   not its business order sort alphabetically today. TASK-0018 made ordering deterministic,
   but deterministic is not the same as semantically correct.
@@ -135,6 +137,16 @@
      today. The task is worth more than the month-name case suggested.
   OLS remains the gate: if the hidden target is not authorized for the caller, fall back
   to the TASK-0018 deterministic order and surface a non-sensitive reason.
+
+- **TASK-0023 — Decouple hierarchy levels from hidden physical columns.** P1, raised by
+  TASK-0021 discovery; see `docs/tasks/TASK-0023-decouple-hierarchy-levels-from-hidden-columns.md`.
+  **User problem:** a level's visibility is derived from its underlying column's, so on the
+  corporate income statements model 19 of 86 levels and 9 of 18 visible hierarchies — every
+  `Fiscal Period` one — never reach the Model Explorer at all.
+  **Outcome:** levels are addressed by their own semantic identity; hidden columns leave the
+  payload; the fiscal-period hierarchies become usable.
+  **Risk:** high — public metadata contract, member-browsing authorization, saved-analysis
+  compatibility. OLS-restricted must stay distinct from merely hidden.
 
 ## User-requested features (beyond original backlog)
 

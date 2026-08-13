@@ -300,6 +300,16 @@ public sealed class SsasDaxCompiler : IDaxCompiler
                 AddKey(flag);
             }
 
+            // TASK-0021: the model's own order comes before the caption, so a field whose
+            // captions are not alphabetically meaningful still reads in business order. The
+            // caption key stays behind it as the deterministic tie-break when two members
+            // share a sort key, or when the model defines none.
+            if (field.SortByColumnName is not null)
+            {
+                var modelAlias = AddModelSortKeyColumn(field, analysis.Measures, sortKeyArgs, outputColumns);
+                AddKey(new OrderKey(Naming.AliasReaderName(modelAlias), "ASC"));
+            }
+
             AddKey(new OrderKey(DaxIdentifierQuoting.QuoteColumn(field.TableName, field.MemberName), "ASC"));
         }
 
@@ -346,6 +356,58 @@ public sealed class SsasDaxCompiler : IDaxCompiler
     /// total at this level": constant across a whole branch, so the branch sorts as a unit
     /// instead of its rows scattering by their individual values.
     /// </param>
+    /// <summary>
+    /// Projects the model-defined Sort By Column (TASK-0021) for one axis field as a named
+    /// extension column, so default ordering follows the order the model author declared
+    /// instead of the caption's alphabetical order -- fiscal periods, month names and coded
+    /// accounts all sort by their business key this way.
+    ///
+    /// MAX(target) rather than the bare column because SUMMARIZECOLUMNS can only order by
+    /// something it returns or groups by, and grouping by the target was measured to change
+    /// cardinality (9 rows became 17) by splitting each display member by its sort key.
+    /// Inside a row's own group context display and sort column are functionally dependent,
+    /// so MAX is that member's single value; for a rollup row it is the MAX over the
+    /// rolled-up set, which is meaningless as an ordering value and harmless, because the
+    /// IsSubtotal flag already placed the rollup ahead of its branch.
+    ///
+    /// The blank guard tests EVERY measure, not just one. SUMMARIZECOLUMNS drops a row only
+    /// when every extension column is blank, so the key has to be blank exactly when the
+    /// row carries no measure value at all -- guarding on a single measure would blank the
+    /// key (and so degrade the order) for a row another selected measure legitimately keeps.
+    /// </summary>
+    private static string AddModelSortKeyColumn(
+        ResolvedFieldItem field,
+        IReadOnlyList<ResolvedFieldItem> measures,
+        List<string> sortKeyArgs,
+        List<QueryPlanColumn> outputColumns)
+    {
+        var index = sortKeyArgs.Count;
+        var alias = Naming.SortKeyAlias(index);
+        var targetRef = DaxIdentifierQuoting.QuoteColumn(field.TableName, field.SortByColumnName!);
+
+        if (measures.Count == 0)
+        {
+            // Never emit an unguarded key. With no measure there is no extension column, so
+            // SUMMARIZECOLUMNS eliminates nothing; adding this one would start eliminating
+            // rows whose sort target is blank -- the exact cardinality change this design
+            // exists to avoid. AnalysisValidator already rejects a measureless analysis
+            // (ValidationFailureCode.NoMeasures), so this fails loudly if that rule is ever
+            // relaxed, instead of silently dropping rows.
+            throw new InvalidOperationException(
+                "A model sort key needs at least one selected measure to guard against row elimination.");
+        }
+
+        var allBlank = string.Join(
+            " && ",
+            measures.Select(m => $"ISBLANK({DaxIdentifierQuoting.QuoteMeasure(m.MemberName)})"));
+        var valueExpr = $"IF({allBlank}, BLANK(), CALCULATE(MAX({targetRef})))";
+
+        sortKeyArgs.Add($"\"{alias}\", {valueExpr}");
+        outputColumns.Add(new QueryPlanColumn(Naming.AliasReaderName(alias), QueryPlanColumnRole.SortKey, null, null, "double", null, null));
+
+        return alias;
+    }
+
     private static string AddSortKeyColumn(
         string measureName,
         IReadOnlyList<ResolvedFieldItem> removedFields,

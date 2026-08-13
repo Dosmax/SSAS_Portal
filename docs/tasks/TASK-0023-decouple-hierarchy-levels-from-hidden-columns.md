@@ -8,47 +8,64 @@
 Status: Not started. Raised by TASK-0021 discovery.
 Owner: Unassigned
 Risk: high (public contract, member-browsing authorization, saved-analysis compatibility)
-Classification: P1 -- pre-existing security/architecture debt, and a prerequisite for
-removing hidden columns from the wire.
+Classification: P1 -- pre-existing security/architecture debt, a prerequisite for removing
+hidden columns from the wire, AND a user-visible functional gap: half of this model's
+hierarchies never reach the Model Explorer.
 Acceptance IDs: AC-02 (OLS metadata), AC-05 (filters), AC-12 (save/open)
 Created: 2026-08-12
 Updated: 2026-08-12
 
 ## Problem
 
-The browser has to know hidden physical column names in order to browse the members of a
-VISIBLE hierarchy level, and to stop the same physical field being placed on an axis twice.
-That couples a public semantic concept to an internal physical one:
+A hierarchy level has no visibility flag of its own in Tabular, so this codebase derives one
+at read time as `!hierarchy.IsHidden && resolvedColumn.IsVisible`
+(`AdomdSsasMetadataService.ReadHierarchiesByTable`). A public semantic concept is therefore
+governed by an internal physical one:
 
 ```
-visible semantic hierarchy level  ->  hidden physical column name
+visible semantic hierarchy level  ->  hidden physical column  ->  level disappears
 ```
+
+The model authors hide the underlying columns precisely BECAUSE the hierarchy is the
+intended way in. Folding that flag into the level inverts their intent.
 
 ### Evidence (real model, read-only)
 
-Measured on `IncomeStatementsCube` while investigating TASK-0021:
+Measured on `IncomeStatementsCube` (`income-statements-cube`) against the running API on
+2026-08-12, by reading the metadata endpoint's own response:
 
-- **19 of 86 hierarchy levels are visible but resolve to a hidden column.** Examples:
-  `All FYs / Year -> Year`, `All FYs / Quarter -> Quarter`, `All FYs / Period -> Period`,
-  `Current Reporting Period / Period -> CurrentPeriod`,
-  `Current Reporting Quarter / Quarter -> CurrentQTR`.
-- The hidden name reaches the browser through **`level.columnName`**, not only through the
-  `columns` array, so removing hidden columns from that array does not close the exposure.
-- `src/Web/src/state/metadataIndex.ts` uses that name for two things:
-  - `physicalKey` -- the TASK-0017 duplicate guard that stops a Level and its underlying
-    Column both landing on one axis;
-  - `memberSearchObjectId` -- the `column::Table::Column` identifier the client submits to
-    `POST /members/search` to browse a level's values.
+- **19 of 86 levels resolve to a hidden column, and all 19 arrive as `isVisible: false`.**
+  Zero visible levels resolve to a hidden column.
+- The frontend drops them: `metadataIndex.ts` skips a level when `!level.isVisible`.
+- **9 of 18 visible hierarchies lose every level and so vanish entirely from the Model
+  Explorer** -- the whole `Fiscal Period` family: `All FYs`, `Current Reporting
+  Period/Quarter/Year`, `Last Completed Period/Quarter/Year`, `Rolling 13 Periods`,
+  `Last Completed Fiscal Period Year`. No hierarchy is partially lost; it is all or nothing.
+- **165 of 273 columns are hidden and still serialized** to the browser with
+  `isVisible: false`, filtered client-side.
 
-So blocking hidden columns at `/members/search` today would break member browsing on those
-19 levels -- including the fiscal-period levels.
+### Correcting the first reading of this evidence
+
+An earlier draft of this file recorded the 19 levels as "visible but resolving to a hidden
+column", and concluded that member browsing on them works today by submitting the hidden
+column's own identifier. Re-measured against the API, that is wrong in both halves:
+
+- the levels are not visible, they are absent from the explorer;
+- and `ColumnAuthorization.Resolve` requires `column.IsVisible`, so a hidden column's
+  identifier at `POST /members/search` has always been rejected. Nothing depends on it.
+
+This makes the task simpler in one way and more urgent in another: there is no live member
+browsing to preserve on those levels, but users cannot reach any fiscal-period hierarchy at
+all. The fix is not only "stop sending hidden columns" -- it is "stop deriving a level's
+visibility from its column's".
 
 ### Why this is pre-existing, not introduced
 
 Hidden columns were already being sent to the browser with `isVisible: false` and filtered
-client-side, long before TASK-0021. TASK-0021 introduced the DTO boundary that stops NEW
-internal properties leaking automatically, and deliberately kept the legacy fields mapped
-because removing them breaks the flows above. TASK-0021 does not claim to fix this.
+client-side, and levels were already inheriting their column's visibility, long before
+TASK-0021. TASK-0021 introduced the DTO boundary that stops NEW internal properties leaking
+automatically, and deliberately kept the legacy fields mapped rather than widen its own
+scope. TASK-0021 does not claim to fix this.
 
 ## Intended outcome
 
@@ -64,6 +81,8 @@ resolution `AnalysisValidator` already performs for axis fields since TASK-0017.
 
 ## Planned scope
 
+- A level's visibility stops folding in its column's: `LevelMetadata.IsVisible` becomes
+  `!hierarchy.IsHidden` alone, so the 9 fiscal-period hierarchies reappear.
 - `/members/search` accepts `level::...`, authorized server-side as a level.
 - Level to underlying-column resolution server-side only.
 - `memberSearchObjectId` replaced by the level's own semantic ID.
@@ -72,25 +91,35 @@ resolution `AnalysisValidator` already performs for axis fields since TASK-0017.
 - Public DTO drops hidden columns and drops `level.columnName`.
 - Consumers to re-check: `metadataIndex`, `MemberPicker`, hierarchy insertion, the crosstab
   context menu, include/exclude filters.
-- OLS behavior and metadata cache security partitioning unchanged and re-proven.
+- OLS behavior and metadata cache security partitioning unchanged and re-proven -- in
+  particular, a level whose column is OLS-RESTRICTED (absent from the caller's rowset, not
+  merely hidden) must still disappear. Hidden and restricted stop being the same thing here,
+  so each needs its own test.
 - CSV/XLSX unaffected.
-- Tests covering the 19 identified level patterns.
+- Tests covering the 19 identified level patterns and the 9 hierarchies they belong to.
 
 ## Compatibility -- must not silently invalidate saved analyses
 
-Saved filters can persist `column::Table::HiddenColumn` identifiers created by today's
-member browsing. The task must choose deliberately between:
+No saved analysis can currently hold a hidden-column filter identifier from level browsing:
+`ColumnAuthorization.Resolve` rejects hidden columns, so that path never produced one. The
+compatibility question is therefore narrower than first recorded, but not empty -- the
+task still has to decide deliberately between:
 
 - reading old identifiers while writing the new form;
 - migrating persisted records;
 - versioning the analysis definition;
 - rejecting explicitly with a recoverable message.
 
-Accepting old hidden-column identifiers indefinitely is not acceptable without a documented
-deprecation path.
+Making the 9 hierarchies appear also makes new level identifiers savable for the first time,
+so the chosen form is what future saved analyses will carry. Accepting hidden-column
+identifiers indefinitely is not acceptable without a documented deprecation path.
 
 ## Completion criteria
 
 Only after this task may: hidden columns disappear from the payload; `level.columnName`
 disappear; `/members/search` reject physical hidden identifiers; and the frontend operate
 purely on semantic level identity.
+
+The user-facing gate is simpler than any of those: every `Fiscal Period` hierarchy is
+insertable from the Model Explorer, browsable, and filterable -- with the hidden columns
+still absent from the payload.

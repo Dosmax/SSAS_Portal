@@ -66,7 +66,8 @@ public sealed record ResolvedFieldItem(
     string TableName,
     string MemberName,
     string DataType,
-    string? FormatString);
+    string? FormatString,
+    string? SortByColumnName = null);
 
 /// <summary>A resolved, type-checked filter value: the raw text plus the column's own
 /// authoritative data type it will be serialized against.</summary>

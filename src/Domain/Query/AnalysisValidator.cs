@@ -11,12 +11,19 @@ namespace SsasStudio.Domain.Query;
 /// </summary>
 public sealed class AnalysisValidator : IAnalysisValidator
 {
+    /// <param name="SortByColumnName">
+    /// INTERNAL (TASK-0021): the model-defined Sort By Column for this object, already
+    /// resolved same-table inside the caller's own security-scoped snapshot, or null. Never
+    /// accepted from the request and never echoed back to the client -- it exists so the
+    /// compiler can order by the model's own key instead of the caption.
+    /// </param>
     private sealed record AuthorizedObject(
         AnalysisObjectKind Kind,
         string TableName,
         string MemberName,
         string DataType,
-        string? FormatString);
+        string? FormatString,
+        string? SortByColumnName = null);
 
     public ValidationResult Validate(AnalysisDefinition analysis, ModelMetadata metadata, QueryLimits limits)
     {
@@ -108,7 +115,7 @@ public sealed class AnalysisValidator : IAnalysisValidator
                 }
 
                 var objectId = string.Join("::", "column", table.Name, column.Name);
-                authorized[objectId] = new AuthorizedObject(AnalysisObjectKind.Column, table.Name, column.Name, column.DataType, null);
+                authorized[objectId] = new AuthorizedObject(AnalysisObjectKind.Column, table.Name, column.Name, column.DataType, null, column.SortByColumnName);
             }
 
             foreach (var measure in table.Measures)
@@ -146,7 +153,22 @@ public sealed class AnalysisValidator : IAnalysisValidator
                     }
 
                     var objectId = string.Join("::", "level", table.Name, hierarchy.Name, level.Name);
-                    authorized[objectId] = new AuthorizedObject(AnalysisObjectKind.Column, table.Name, level.ColumnName, level.DataType, null);
+
+                    // TASK-0021: a level orders by ITS UNDERLYING COLUMN's model sort key.
+                    // Looked up against table.Columns rather than the authorized dictionary
+                    // on purpose -- a level's underlying column is frequently hidden
+                    // (measured: 19 of 86 levels), so it is deliberately absent from the
+                    // authorized set as a selectable object while still being the column
+                    // this level resolves to.
+                    var levelColumn = table.Columns.FirstOrDefault(c => c.Name == level.ColumnName);
+
+                    authorized[objectId] = new AuthorizedObject(
+                        AnalysisObjectKind.Column,
+                        table.Name,
+                        level.ColumnName,
+                        level.DataType,
+                        null,
+                        levelColumn?.SortByColumnName);
                 }
             }
         }
@@ -202,7 +224,7 @@ public sealed class AnalysisValidator : IAnalysisValidator
                 continue;
             }
 
-            result.Add(new ResolvedFieldItem(axis, result.Count, item.ObjectId, resolved.Kind, resolved.TableName, resolved.MemberName, resolved.DataType, resolved.FormatString));
+            result.Add(new ResolvedFieldItem(axis, result.Count, item.ObjectId, resolved.Kind, resolved.TableName, resolved.MemberName, resolved.DataType, resolved.FormatString, resolved.SortByColumnName));
         }
 
         return result;

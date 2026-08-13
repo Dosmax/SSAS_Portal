@@ -21,14 +21,15 @@ public sealed class SsasDaxCompilerTests
         IReadOnlyList<ResolvedFieldItem>? rows = null,
         IReadOnlyList<ResolvedFieldItem>? columns = null,
         IReadOnlyList<ResolvedFilterItem>? filters = null,
-        TotalsFlags? totals = null)
+        TotalsFlags? totals = null,
+        IReadOnlyList<ResolvedFieldItem>? measures = null)
     {
         var measure = new ResolvedFieldItem(ResolvedAxis.Measures, 0, "measure::Internet Sales::Internet Total Sales", AnalysisObjectKind.Measure, "Internet Sales", "Internet Total Sales", "decimal", "$#,0.00");
         return new ValidatedAnalysis(
             "test-model",
             rows ?? Array.Empty<ResolvedFieldItem>(),
             columns ?? Array.Empty<ResolvedFieldItem>(),
-            new List<ResolvedFieldItem> { measure },
+            measures ?? new List<ResolvedFieldItem> { measure },
             filters ?? Array.Empty<ResolvedFilterItem>(),
             totals ?? new TotalsFlags(false, false, false),
             new SuppressionFlags(true, true, false, false));
@@ -957,4 +958,104 @@ public sealed class SsasDaxCompilerTests
         var occurrences = orderBy.Split("'Product Category'[Product Category Name]").Length - 1;
         Assert.Equal(1, occurrences);
     }
+
+    // --- TASK-0021: model-defined ordering (Sort By Column) ------------------------
+    //
+    // Default ordering follows the order the model author declared, not the caption's
+    // alphabetical order. The key is projected as an extension column rather than grouped
+    // by: grouping the sort target was measured to change cardinality (9 rows became 17).
+
+    private static ResolvedFieldItem CategoryRowWithModelSort(int index = 0) =>
+        new(ResolvedAxis.Rows, index, "column::Product Category::Product Category Name", AnalysisObjectKind.Column, "Product Category", "Product Category Name", "string", null, "Category Sort");
+
+    [Fact]
+    public void Compile_FieldWithModelSort_OrdersByTheModelKeyBeforeTheCaption()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRowWithModelSort() });
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // Projected, never grouped by -- the group-by list must not gain the hidden target,
+        // or each display member would split by its own sort key.
+        Assert.Contains("CALCULATE(MAX('Product Category'[Category Sort]))", plan.Dax);
+        Assert.DoesNotContain("ROLLUPADDISSUBTOTAL", plan.Dax);
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__sortKey0] ASC") < IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC"),
+            "the model key must order before the caption, which only breaks ties");
+    }
+
+    [Fact]
+    public void Compile_FieldWithoutModelSort_KeepsTheCaptionOnlyOrdering()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRow(0) });
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // Nothing resolved -> no key projected, and TASK-0018 ordering is untouched. This is
+        // also the shape a caller sees when OLS hides the target: absence, not a diagnostic.
+        Assert.DoesNotContain("__sortKey", plan.Dax);
+        Assert.Contains("ORDER BY 'Product Category'[Product Category Name] ASC", plan.Dax);
+    }
+
+    // The guard tests EVERY measure, not just one. SUMMARIZECOLUMNS drops a row only when
+    // every extension column is blank, so guarding on a single measure would blank the key
+    // -- degrading the order -- for a row another selected measure legitimately keeps.
+    [Fact]
+    public void Compile_ModelSortKey_IsBlankOnlyWhenEverySelectedMeasureIsBlank()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRowWithModelSort() },
+            measures: new List<ResolvedFieldItem> { new ResolvedFieldItem(ResolvedAxis.Measures, 0, "measure::Internet Sales::Internet Total Sales", AnalysisObjectKind.Measure, "Internet Sales", "Internet Total Sales", "decimal", null), new ResolvedFieldItem(ResolvedAxis.Measures, 1, "measure::Internet Sales::Internet Margin", AnalysisObjectKind.Measure, "Internet Sales", "Internet Margin", "decimal", null) });
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains(
+            "IF(ISBLANK([Internet Total Sales]) && ISBLANK([Internet Margin]), BLANK(), CALCULATE(MAX('Product Category'[Category Sort])))",
+            plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_ExplicitLabelSort_OverridesTheModelOrder()
+    {
+        var analysis = Analysis(rows: new List<ResolvedFieldItem> { CategoryRowWithModelSort() }) with
+        {
+            Sorts = new List<ResolvedSortItem> { LabelSort(ResolvedAxis.Rows, "Product Category", "Product Category Name", "desc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // The user asked for the label: the model key must not quietly reorder around it.
+        Assert.DoesNotContain("__sortKey", plan.Dax);
+        Assert.Contains("'Product Category'[Product Category Name] DESC", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_ModelSortWithTotals_KeepsTheStructuralFlagAhead()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRowWithModelSort() },
+            totals: new TotalsFlags(true, false, true));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__rowTotal0] DESC") < IndexOfKey(plan.Dax, "[__sortKey0] ASC"),
+            "a rollup still precedes its own branch; the model key only orders siblings");
+    }
+
+    [Fact]
+    public void Compile_ModelSortOnColumns_GetsTheSameTreatmentAsRows()
+    {
+        var columnField = new ResolvedFieldItem(
+            ResolvedAxis.Columns, 0, "column::Product Category::Product Category Name", AnalysisObjectKind.Column,
+            "Product Category", "Product Category Name", "string", null, "Category Sort");
+        var analysis = Analysis(columns: new List<ResolvedFieldItem> { columnField });
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__sortKey0] ASC") < IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC"),
+            "the column axis orders by the model key exactly like rows");
+    }
 }
+

@@ -35,10 +35,23 @@ internal sealed class FakeConnectionCatalog : IConnectionCatalog
 
 internal sealed class FakeMetadataService : ISsasMetadataService
 {
-    public Task<ModelMetadata> GetMetadataAsync(EngineContext context, CancellationToken cancellationToken)
+    /// <summary>
+    /// The hidden column that "Category" sorts by. Named distinctively so a test can assert
+    /// it appears nowhere in the response body, whatever shape a regression might take.
+    /// </summary>
+    public const string HiddenSortTarget = "Category Sort Order";
+
+    public Task<ModelMetadata> GetMetadataAsync(EngineContext context, CancellationToken cancellationToken) =>
+        Task.FromResult(BuildSnapshot(context.ConnectionId));
+
+    /// <summary>
+    /// Exposed so a test can compare the internal snapshot against the serialized response
+    /// without going through DI, and see for itself that the fixture had something to leak.
+    /// </summary>
+    public static ModelMetadata BuildSnapshot(string modelId)
     {
         var metadata = new ModelMetadata(
-            context.ConnectionId,
+            modelId,
             "TestCube",
             new List<TableMetadata>
             {
@@ -48,8 +61,13 @@ internal sealed class FakeMetadataService : ISsasMetadataService
                     new List<ColumnMetadata>
                     {
                         new("Name", "string", true),
-                        new("Category", "string", true),
-                        new("Hidden Column", "string", false)
+                        // TASK-0021: a visible column whose model-defined sort target is the
+                        // hidden one below -- the real corporate shape (measured: all 35
+                        // visible columns that declare a sort column point at a hidden
+                        // target). Set here so the metadata-boundary test has something that
+                        // would actually leak if the response mapper regressed.
+                        new("Category", "string", true, SortByColumnName: HiddenSortTarget),
+                        new(HiddenSortTarget, "string", false)
                     },
                     new List<MeasureMetadata> { new("Total Sales", true, "decimal", "$#,0.00") },
                     // Gap 3 (code-reviewer, test-coverage): a non-empty hierarchy/level, so at
@@ -65,7 +83,7 @@ internal sealed class FakeMetadataService : ISsasMetadataService
             },
             DateTimeOffset.UtcNow);
 
-        return Task.FromResult(metadata);
+        return metadata;
     }
 }
 

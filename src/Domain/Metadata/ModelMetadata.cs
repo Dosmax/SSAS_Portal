@@ -19,10 +19,27 @@ public sealed record TableMetadata(
     IReadOnlyList<MeasureMetadata> Measures,
     IReadOnlyList<HierarchyMetadata> Hierarchies);
 
+/// <param name="SortByColumnName">
+/// INTERNAL ONLY (TASK-0021). The model-defined Sort By Column for this column, resolved
+/// at read time from <c>TMSCHEMA_COLUMNS.SortByColumnID</c> to another column IN THE SAME
+/// TABLE and within the caller's own security-scoped snapshot; null when the model defines
+/// none, when the target is not same-table, or when the target is simply absent for this
+/// caller. That last case is what makes OLS safe here without a special case: an
+/// OLS-restricted target never appears in the caller's rowset, so it resolves to null and
+/// the deterministic fallback applies, with no way to tell it apart from "no sort column".
+///
+/// The target is almost always a HIDDEN column (measured: all 35 visible columns that
+/// declare one point at a hidden target), so this must never reach the browser. It does
+/// not: the metadata endpoint serializes
+/// <c>SsasStudio.Api.Contracts.Metadata.ModelMetadataResponse</c> through an explicit
+/// mapper, which does not map this property. Only <c>AnalysisValidator</c> and
+/// <c>SsasDaxCompiler</c> read it.
+/// </param>
 public sealed record ColumnMetadata(
     string Name,
     string DataType,
-    bool IsVisible);
+    bool IsVisible,
+    string? SortByColumnName = null);
 
 /// <summary>
 /// A Tabular natural hierarchy (TMSCHEMA_HIERARCHIES), one level removed from OLAP-style
@@ -51,6 +68,13 @@ public sealed record HierarchyMetadata(
 /// <c>TMSCHEMA_LEVELS</c> has no <c>IsHidden</c> of its own to preserve separately, so this
 /// is already <c>!hierarchy.IsHidden &amp;&amp; resolvedColumn.IsVisible</c> at read time
 /// (<c>AdomdSsasMetadataService.ReadHierarchiesByTable</c>).
+///
+/// That fold has a cost the exception was not weighed against, measured while investigating
+/// TASK-0021: model authors hide a level's underlying column precisely because the hierarchy
+/// is the intended way in, so folding it here removes the level. On the corporate income
+/// statements model this drops 19 of 86 levels and, with them, 9 of 18 visible hierarchies --
+/// every fiscal-period one. TASK-0023 owns undoing it; hidden and OLS-restricted must be
+/// separated first, since only the second should still remove a level.
 /// </param>
 public sealed record LevelMetadata(
     string Name,

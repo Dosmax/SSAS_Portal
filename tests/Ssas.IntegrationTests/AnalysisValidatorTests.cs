@@ -699,4 +699,125 @@ public sealed class AnalysisValidatorTests
         Assert.False(result.IsValid);
         Assert.Contains(result.Failures, f => f.Code == ValidationFailureCode.DuplicateGroupByName);
     }
+
+    // --- TASK-0021: threading the model-defined sort target -------------------------
+    //
+    // The validator is the one hop between the metadata snapshot and the compiler. What it
+    // fails to carry, the compiler cannot use; what it carries wrongly, the compiler orders
+    // by. Both the direct-column path and the level path are covered, plus the dangling-level
+    // case, which must stay silent rather than throw or match another table's column.
+
+    private const string SortTarget = "Category Sort Order";
+
+    private static ModelMetadata MetadataWithModelSort(string levelColumnName = "Category") => new(
+        "test-model",
+        "TestCube",
+        new List<TableMetadata>
+        {
+            new(
+                "Product",
+                true,
+                new List<ColumnMetadata>
+                {
+                    new("Name", "string", true),
+                    new("Category", "string", true, SortByColumnName: SortTarget),
+                    // The target is hidden, which is the real corporate shape: the column
+                    // carrying business order is not itself insertable.
+                    new(SortTarget, "int64", false)
+                },
+                Array.Empty<MeasureMetadata>(),
+                new List<HierarchyMetadata>
+                {
+                    new(
+                        "Product Hierarchy",
+                        true,
+                        new List<LevelMetadata> { new("Category Level", true, 0, levelColumnName, "string") })
+                }),
+            new(
+                "Internet Sales",
+                true,
+                // Same column name in another table, deliberately WITHOUT a sort relation:
+                // resolution must stay scoped to the field's own table.
+                new List<ColumnMetadata> { new("Category", "string", true) },
+                new List<MeasureMetadata> { new("Internet Total Sales", true, "decimal", "$#,0.00") },
+                Array.Empty<HierarchyMetadata>())
+        },
+        DateTimeOffset.UtcNow);
+
+    [Fact]
+    public void Validate_ColumnWithModelSort_CarriesTheTargetToTheResolvedField()
+    {
+        var definition = BaseDefinition(rows: new List<AxisItem> { new("column::Product::Category", "without-details") });
+
+        var result = new AnalysisValidator().Validate(definition, MetadataWithModelSort(), QueryLimits.CreateDefault());
+
+        Assert.True(result.IsValid);
+        Assert.Equal(SortTarget, result.Analysis!.Rows.Single().SortByColumnName);
+    }
+
+    [Fact]
+    public void Validate_ColumnWithoutModelSort_CarriesNoTarget()
+    {
+        var definition = BaseDefinition(rows: new List<AxisItem> { new("column::Product::Name", "without-details") });
+
+        var result = new AnalysisValidator().Validate(definition, MetadataWithModelSort(), QueryLimits.CreateDefault());
+
+        Assert.True(result.IsValid);
+        Assert.Null(result.Analysis!.Rows.Single().SortByColumnName);
+    }
+
+    [Fact]
+    public void Validate_SameColumnNameInAnotherTable_DoesNotBorrowItsNeighboursRelation()
+    {
+        var definition = BaseDefinition(rows: new List<AxisItem> { new("column::Internet Sales::Category", "without-details") });
+
+        var result = new AnalysisValidator().Validate(definition, MetadataWithModelSort(), QueryLimits.CreateDefault());
+
+        Assert.True(result.IsValid);
+        Assert.Null(result.Analysis!.Rows.Single().SortByColumnName);
+    }
+
+    [Fact]
+    public void Validate_LevelWithModelSort_ResolvesTheTargetThroughItsUnderlyingColumn()
+    {
+        // A level is authorized as an ordinary reference to its underlying column, and the
+        // relation is declared on that column -- not on the level.
+        var definition = BaseDefinition(
+            rows: new List<AxisItem> { new("level::Product::Product Hierarchy::Category Level", "without-details") });
+
+        var result = new AnalysisValidator().Validate(definition, MetadataWithModelSort(), QueryLimits.CreateDefault());
+
+        Assert.True(result.IsValid);
+        Assert.Equal(SortTarget, result.Analysis!.Rows.Single().SortByColumnName);
+    }
+
+    [Fact]
+    public void Validate_LevelWhoseColumnIsMissing_StaysValidWithNoTarget()
+    {
+        // A level pointing at a column that is not in the table -- renamed in the model, or
+        // absent from this caller's snapshot. Ordering falls back to the caption; it must not
+        // throw and must not reach for a same-named column elsewhere.
+        var definition = BaseDefinition(
+            rows: new List<AxisItem> { new("level::Product::Product Hierarchy::Category Level", "without-details") });
+
+        var result = new AnalysisValidator().Validate(
+            definition,
+            MetadataWithModelSort(levelColumnName: "Renamed Away"),
+            QueryLimits.CreateDefault());
+
+        Assert.True(result.IsValid);
+        Assert.Null(result.Analysis!.Rows.Single().SortByColumnName);
+    }
+
+    [Fact]
+    public void Validate_ModelSortTargetItself_IsStillNotInsertable()
+    {
+        // Being someone's sort target grants no visibility of its own.
+        var definition = BaseDefinition(rows: new List<AxisItem> { new($"column::Product::{SortTarget}", "without-details") });
+
+        var result = new AnalysisValidator().Validate(definition, MetadataWithModelSort(), QueryLimits.CreateDefault());
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Failures, f => f.Code == ValidationFailureCode.UnknownObject);
+    }
 }

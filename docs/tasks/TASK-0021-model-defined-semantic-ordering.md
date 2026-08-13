@@ -5,7 +5,7 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [BACKLOG.md](BACKLOG.md), [TASK-0018-deterministic-axis-ordering.md](TASK-0018-deterministic-axis-ordering.md), [TASK-0022-hierarchy-aware-nested-measure-sorting.md](TASK-0022-hierarchy-aware-nested-measure-sorting.md), [../architecture/DAX_COMPILER.md](../architecture/DAX_COMPILER.md), [../architecture/SECURITY.md](../architecture/SECURITY.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Discovery complete. Implementation NOT started.
+Status: Implemented and automatically validated. Awaiting the PO's manual validation.
 Owner: Unassigned
 Risk: high (`.vibe/risk-policy.yaml`: "DAX compiler or literal serialization"; also touches the metadata contract and OLS behavior)
 Acceptance IDs: AC-02 (OLS metadata), AC-07 (result fidelity), AC-09 (sort)
@@ -160,8 +160,71 @@ available that also satisfied the gate.
 
 ## Implementation status
 
-NOT STARTED. Discovery and the DAX-shape decision are complete and evidenced above. No
-source file has been modified for this task. Still outstanding: metadata service read,
-domain and public contracts, validator resolution, compiler emission, client type, the 51
-required tests, real-server verification, benchmarks, and the two mandatory independent
-reviews.
+IMPLEMENTED, pending the PO's manual validation. Option B, as decided above.
+
+### What was built
+
+| Layer | Change |
+|---|---|
+| Metadata read | `TMSCHEMA_COLUMNS.SortByColumnID` selected; `SortByColumnResolver` resolves it in a second pass over the finished rowset |
+| Domain | `ColumnMetadata.SortByColumnName` -- internal only, never mapped to the response |
+| Public contract | `Api/Contracts/Metadata/*` plus a hand-written mapper, so an internal property cannot reach the wire by default |
+| Validator | The relation is carried onto `ResolvedFieldItem`, for a direct column and for a level via its underlying column |
+| Compiler | `AddModelSortKeyColumn` projects `IF(<every measure blank>, BLANK(), CALCULATE(MAX(target)))` and orders by it after the level's `IsSubtotal` flag, before the caption |
+
+Precedence, unchanged from TASK-0018/0022: structural flag, then any explicit sort the user
+asked for, then the model key, then the caption as the final tie-breaker. A field covered by
+an explicit label or measure sort gets no model key at all.
+
+### Fail-closed resolution
+
+A relation is recorded only when the target is present in the caller's own rowset and in the
+same table. Absent, cross-table and self-referencing targets all resolve to null, and null is
+also what "the model declares nothing" produces -- one outcome, four causes, no way to tell
+them apart. That is what keeps an OLS-restricted target from being detectable, since OLS
+removes it from the rowset entirely.
+
+`SortByColumnResolver` was extracted from `AdomdSsasMetadataService` for exactly this reason:
+the claim is a security claim, so it had to be testable without a live server.
+
+### Tests
+
+| Suite | Added | Covers |
+|---|---|---|
+| `SsasDaxCompilerTests` | 6 | Key before caption; no key when none is declared; the all-measures blank guard; explicit sort overriding the model order; the structural flag staying ahead; rows/columns symmetry |
+| `SortByColumnResolverTests` | 8 | Same-table resolution in both views; the target itself gaining nothing; absent, cross-table and self-referencing targets; all four causes proven equal; many relations in one table; a chained relation resolving one hop |
+| `AnalysisValidatorTests` | 6 | Column and level paths; no relation carried when none exists; a same-named column in another table not borrowing one; a level whose column is missing; the target itself still not insertable |
+| `ModelsAndConnectionsEndpointTests` | 1 | The response body carries no relation, asserted on the raw JSON and on the column's whole property set |
+
+Automated results, this machine, 2026-08-12: `Api.IntegrationTests` 88/88 PASS;
+`Ssas.IntegrationTests` 249/249 PASS with 2 skipped and 24 BLOCKED (the `RequiresSsas`
+suite needs a local Adventure Works instance, which this machine does not host);
+`Sql.IntegrationTests` 27/27 PASS; frontend 365/365 PASS.
+
+### Review findings acted on
+
+Two independent reviews ran against the working tree. Neither found a Critical or High
+issue. What was changed in response:
+
+- The per-table list was patched by record equality (`List.IndexOf`), which silently
+  depended on Tabular's unique-column-name rule and would have desynchronized the two
+  metadata views on a miss. Now matched by reference identity, and a miss throws instead of
+  skipping quietly.
+- Both views are updated after the only step that can fail, so neither can be left
+  half-resolved.
+- The zero-measure branch emitted an unguarded key. Unreachable today -- `AnalysisValidator`
+  rejects a measureless analysis -- but it would have reintroduced the exact row-elimination
+  this design exists to avoid, so it now throws rather than compiling.
+- The resolver had no test at all; that is what the 8 new resolver tests close.
+
+### Deliberately not in scope
+
+Hidden columns still reach the browser, and hierarchy levels still inherit their column's
+visibility. Both predate this task; the second turns out to cost far more than first
+recorded. Measured and rewritten in
+[TASK-0023-decouple-hierarchy-levels-from-hidden-columns.md](TASK-0023-decouple-hierarchy-levels-from-hidden-columns.md).
+
+### Still outstanding
+
+The PO's manual validation against the running portal, and the 100,000-member benchmark,
+which no environment here has yet exercised.

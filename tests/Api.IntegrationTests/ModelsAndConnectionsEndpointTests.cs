@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using SsasStudio.Api.Contracts.Metadata;
 using SsasStudio.Domain.Connections;
 using SsasStudio.Domain.Metadata;
 
@@ -36,9 +37,54 @@ public sealed class ModelsAndConnectionsEndpointTests : IClassFixture<CustomWebA
         var response = await client.GetAsync($"/api/v1/models/{FakeConnectionCatalog.Known.Id}/metadata");
 
         response.EnsureSuccessStatusCode();
-        var metadata = await response.Content.ReadFromJsonAsync<ModelMetadata>();
+        // Deserialized as the PUBLIC contract, not the internal ModelMetadata: reading the
+        // wire through the domain type would accept a body that leaked internal properties.
+        var metadata = await response.Content.ReadFromJsonAsync<ModelMetadataResponse>();
         Assert.NotNull(metadata);
         Assert.NotEmpty(metadata!.Tables);
+    }
+
+    /// <summary>
+    /// TASK-0021 boundary regression. The fake model gives "Category" a model-defined sort
+    /// target that is a hidden column, which is the real corporate shape (measured: all 35
+    /// visible columns that declare one point at a hidden target). The RELATION must not
+    /// reach the browser: it is a query-plan detail, and following it would tell a caller
+    /// which hidden column carries a visible one's business order.
+    ///
+    /// Scope note, stated rather than assumed: this does not assert the target's NAME is
+    /// absent from the body. Hidden columns are themselves still serialized today -- a
+    /// pre-existing exposure, deliberately deferred to TASK-0023 -- so the name appears as
+    /// its own column entry either way. What this proves is that TASK-0021 adds no new
+    /// disclosure on top of that.
+    /// </summary>
+    [Fact]
+    public async Task GetMetadata_ColumnWithModelSortTarget_DoesNotSerializeTheRelation()
+    {
+        using var client = _factory.CreateClient();
+
+        var response = await client.GetAsync($"/api/v1/models/{FakeConnectionCatalog.Known.Id}/metadata");
+
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadAsStringAsync();
+
+        // Raw body, not a parsed shape: any route back onto the wire fails this -- a mapped
+        // property, a renamed one, or the domain record being returned directly again.
+        Assert.DoesNotContain("sortByColumnName", body, StringComparison.OrdinalIgnoreCase);
+
+        using var document = System.Text.Json.JsonDocument.Parse(body);
+        var columns = document.RootElement.GetProperty("tables")[0].GetProperty("columns");
+        var category = columns.EnumerateArray().Single(c => c.GetProperty("name").GetString() == "Category");
+
+        // The whole property set, so a relation cannot slip back in under another name.
+        Assert.Equal(
+            new[] { "name", "dataType", "isVisible" },
+            category.EnumerateObject().Select(p => p.Name).ToArray());
+
+        // The relation is genuinely present in what the endpoint was handed, so the
+        // assertions above prove suppression rather than passing on an empty fixture.
+        var snapshot = FakeMetadataService.BuildSnapshot(FakeConnectionCatalog.Known.Id);
+        var internalColumn = snapshot.Tables.Single(t => t.Name == "Product").Columns.Single(c => c.Name == "Category");
+        Assert.Equal(FakeMetadataService.HiddenSortTarget, internalColumn.SortByColumnName);
     }
 
     // Gap 3 (code-reviewer, test-coverage): ModelsController.GetMetadata returns the domain
