@@ -20,6 +20,18 @@ namespace SsasStudio.Api.Contracts.Metadata;
 /// </summary>
 public static class PhysicalKeyProtector
 {
+    /// <summary>
+    /// Per process, deliberately. Two instances behind a load balancer therefore disagree on
+    /// the key for the same field, and that is harmless as long as keys are only ever
+    /// compared WITHIN one metadata response -- which is the only comparison the client
+    /// makes today (`analysisState` re-resolves by object ID, never by a stored key).
+    ///
+    /// The caveat is for whoever changes that: comparing keys across two separately fetched
+    /// snapshots would silently stop matching after an instance failover, and the duplicate
+    /// guard would quietly let a Level and its Column onto one axis. If a cross-snapshot
+    /// comparison is ever needed, the key has to move to shared configuration, at which
+    /// point it becomes a secret with a rotation story.
+    /// </summary>
     private static readonly byte[] Key = RandomNumberGenerator.GetBytes(32);
 
     /// <summary>

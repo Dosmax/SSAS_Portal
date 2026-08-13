@@ -78,6 +78,18 @@ internal sealed class FakeMetadataService : ISsasMetadataService
                         new(
                             "Category Hierarchy",
                             true,
+                            new List<LevelMetadata>
+                            {
+                                new("Category", true, 0, "Category", "string"),
+                                // TASK-0023: a VISIBLE level over a HIDDEN column -- 19 of 86
+                                // levels on the corporate model look like this, and browsing
+                                // them is the case the level identifier exists to serve.
+                                new("Sort Order", true, 1, HiddenSortTarget, "string")
+                            }),
+                        // Hidden hierarchy: reachable by neither its levels nor its name.
+                        new(
+                            "Hidden Hierarchy",
+                            false,
                             new List<LevelMetadata> { new("Category", true, 0, "Category", "string") })
                     })
             },
@@ -192,7 +204,9 @@ internal sealed class FakeMemberSearchService : IMemberSearchService
 {
     private static readonly Dictionary<string, string[]> Catalog = new(StringComparer.Ordinal)
     {
-        ["Product::Category"] = new[] { "Bikes", "Components", "Clothing", "Accessories" }
+        ["Product::Category"] = new[] { "Bikes", "Components", "Clothing", "Accessories" },
+        // Keyed by the column a level resolves TO, which is how the controller reaches it.
+        ["Product::Category Sort Order"] = new[] { "10", "20" }
     };
 
     public Task<MemberSearchResult> SearchAsync(
