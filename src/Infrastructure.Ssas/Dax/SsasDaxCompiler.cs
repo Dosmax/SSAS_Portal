@@ -202,29 +202,57 @@ public sealed class SsasDaxCompiler : IDaxCompiler
             return new OrderKey(Naming.AliasReaderName(alias), "DESC");
         }
 
+        // TASK-0022. A measure sort on a NESTED axis must order siblings within their own
+        // parent, not every row globally: one flat key per member scatters a branch's rows
+        // by their individual values, so parents land after descendants and branches
+        // interleave (measured on the real server before this task).
+        //
+        // Instead, one key per level, each the measure aggregated at THAT level's ancestor
+        // path. It is constant across a branch, so the whole branch takes its root's
+        // position and stays contiguous. Interleaved with the structural flag and the value
+        // fallback, level by level:
+        //
+        //     IsSubtotal0 DESC, levelKey0 dir, value0 ASC, IsSubtotal1 DESC, ...
+        //
+        // The deepest level removes only the other axis, so it is byte-identical to the
+        // single key this used to emit -- the old behavior is the last element of the new
+        // sequence, not a special case.
+        var measureSort = explicitSorts.FirstOrDefault(s => s.Kind != ResolvedSortKind.Label);
+        if (measureSort is not null)
+        {
+            var direction = measureSort.Direction == "desc" ? "DESC" : "ASC";
+            for (var i = 0; i < axisFields.Count; i++)
+            {
+                if (SubtotalFlagKey(i) is { } levelFlag)
+                {
+                    keys.Add(levelFlag);
+                }
+
+                var removed = otherFields.Concat(axisFields.Skip(i + 1)).ToList();
+                var levelAlias = AddSortKeyColumn(measureSort.MemberName, removed, analysis.Filters, sortKeyArgs, outputColumns);
+                keys.Add(new OrderKey(Naming.AliasReaderName(levelAlias), direction));
+                keys.Add(new OrderKey(DaxIdentifierQuoting.QuoteColumn(axisFields[i].TableName, axisFields[i].MemberName), "ASC"));
+                coveredLabelFields.Add((axisFields[i].TableName, axisFields[i].MemberName));
+            }
+
+            return keys;
+        }
+
         foreach (var sort in explicitSorts)
         {
             var direction = sort.Direction == "desc" ? "DESC" : "ASC";
-            if (sort.Kind == ResolvedSortKind.Label)
-            {
-                coveredLabelFields.Add((sort.TableName, sort.MemberName));
+            coveredLabelFields.Add((sort.TableName, sort.MemberName));
 
-                // Structural key first, so an explicitly sorted level still keeps its own
-                // rollup ahead of its details in either direction. The user's chosen
-                // direction still decides the order of the members themselves.
-                var fieldIndex = IndexOfField(axisFields, sort.TableName, sort.MemberName);
-                if (fieldIndex >= 0 && SubtotalFlagKey(fieldIndex) is { } flag)
-                {
-                    keys.Add(flag);
-                }
-
-                keys.Add(new OrderKey(DaxIdentifierQuoting.QuoteColumn(sort.TableName, sort.MemberName), direction));
-            }
-            else
+            // Structural key first, so an explicitly sorted level still keeps its own
+            // rollup ahead of its details in either direction. The user's chosen
+            // direction still decides the order of the members themselves.
+            var fieldIndex = IndexOfField(axisFields, sort.TableName, sort.MemberName);
+            if (fieldIndex >= 0 && SubtotalFlagKey(fieldIndex) is { } flag)
             {
-                var alias = AddSortKeyColumn(sort.MemberName, otherFields, analysis.Filters, sortKeyArgs, outputColumns);
-                keys.Add(new OrderKey(Naming.AliasReaderName(alias), direction));
+                keys.Add(flag);
             }
+
+            keys.Add(new OrderKey(DaxIdentifierQuoting.QuoteColumn(sort.TableName, sort.MemberName), direction));
         }
 
         if (keys.Count == 0 && analysis.TopBottom is { } topBottom && topBottom.Target == axis)
@@ -285,9 +313,17 @@ public sealed class SsasDaxCompiler : IDaxCompiler
     /// SSAS instance (QueryPipelineIntegrationTests
     /// Pipeline_SortByMeasure_WithOverlappingFilterOnOtherAxis_MatchesFilteredTotals).
     /// </summary>
+    /// <param name="removedFields">
+    /// Every column to take OUT of the sort key's filter context. Always the other axis's
+    /// own fields -- so one target-axis member has one key regardless of how the other axis
+    /// splits it. For a hierarchy-aware measure sort (TASK-0022) it ALSO carries the deeper
+    /// fields of the target axis itself, which is what turns the key into "the ancestor's
+    /// total at this level": constant across a whole branch, so the branch sorts as a unit
+    /// instead of its rows scattering by their individual values.
+    /// </param>
     private static string AddSortKeyColumn(
         string measureName,
-        IReadOnlyList<ResolvedFieldItem> otherAxisFields,
+        IReadOnlyList<ResolvedFieldItem> removedFields,
         IReadOnlyList<ResolvedFilterItem> filters,
         List<string> sortKeyArgs,
         List<QueryPlanColumn> outputColumns)
@@ -295,17 +331,23 @@ public sealed class SsasDaxCompiler : IDaxCompiler
         var index = sortKeyArgs.Count;
         var alias = Naming.SortKeyAlias(index);
         var measureRef = DaxIdentifierQuoting.QuoteMeasure(measureName);
-        var otherRefs = otherAxisFields.Select(f => DaxIdentifierQuoting.QuoteColumn(f.TableName, f.MemberName)).ToList();
+        var removedRefs = removedFields.Select(f => DaxIdentifierQuoting.QuoteColumn(f.TableName, f.MemberName)).ToList();
 
         string valueExpr;
-        if (otherRefs.Count == 0)
+        if (removedRefs.Count == 0)
         {
             valueExpr = measureRef;
         }
         else
         {
-            var calcArgs = new List<string> { measureRef, $"ALL({string.Join(", ", otherRefs)})" };
-            foreach (var field in otherAxisFields)
+            var calcArgs = new List<string> { measureRef, $"ALL({string.Join(", ", removedRefs)})" };
+
+            // Re-apply any Context Filter that targets one of the removed columns. Without
+            // this, ALL(...) also clears the query's own filter on that column and the key
+            // is computed over unfiltered data while the displayed cells respect the filter
+            // -- a presentation order that disagrees with the totals on screen. Applies to
+            // same-axis removals for exactly the same reason it applies to the other axis.
+            foreach (var field in removedFields)
             {
                 var overlappingFilter = filters.FirstOrDefault(f =>
                     f.Values.Count > 0 && f.TableName == field.TableName && f.ColumnName == field.MemberName);
@@ -317,6 +359,15 @@ public sealed class SsasDaxCompiler : IDaxCompiler
 
             valueExpr = $"CALCULATE({string.Join(", ", calcArgs)})";
         }
+
+        // SUMMARIZECOLUMNS drops a grouping row only when EVERY extension column is blank.
+        // An ancestor-level key is non-blank for a whole branch, so without this guard a
+        // sort would resurrect rows whose own measure is blank -- measured on the real
+        // server: the same analysis returned 73 rows sorted and 53 unsorted. Ordering must
+        // never change WHICH rows exist, only their sequence, so the key is forced blank
+        // exactly when the row's own measure is blank, which is the same condition the
+        // unsorted query drops on.
+        valueExpr = $"IF(ISBLANK({measureRef}), BLANK(), {valueExpr})";
 
         sortKeyArgs.Add($"\"{alias}\", {valueExpr}");
         outputColumns.Add(new QueryPlanColumn(Naming.AliasReaderName(alias), QueryPlanColumnRole.SortKey, null, null, "double", null, null));

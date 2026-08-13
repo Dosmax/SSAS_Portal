@@ -361,7 +361,7 @@ public sealed class SsasDaxCompilerTests
 
         var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
 
-        Assert.Contains("\"__sortKey0\", CALCULATE([Internet Total Sales], ALL('Product Subcategory'[Product Subcategory Name]))", plan.Dax);
+        Assert.Contains("\"__sortKey0\", IF(ISBLANK([Internet Total Sales]), BLANK(), CALCULATE([Internet Total Sales], ALL('Product Subcategory'[Product Subcategory Name])))", plan.Dax);
         Assert.Contains("ORDER BY [__sortKey0] DESC", plan.Dax);
         Assert.Contains(plan.OutputColumns, c => c.Role == QueryPlanColumnRole.SortKey && c.ReaderName == "[__sortKey0]");
     }
@@ -390,7 +390,7 @@ public sealed class SsasDaxCompilerTests
         // without this ALL() wrapper) correctly respect the filter, producing a
         // presentation order that does not match the filtered totals actually shown.
         Assert.Contains(
-            "\"__sortKey0\", CALCULATE([Internet Total Sales], ALL('Product Subcategory'[Product Subcategory Name]), TREATAS({\"Road Bikes\"}, 'Product Subcategory'[Product Subcategory Name]))",
+            "\"__sortKey0\", IF(ISBLANK([Internet Total Sales]), BLANK(), CALCULATE([Internet Total Sales], ALL('Product Subcategory'[Product Subcategory Name]), TREATAS({\"Road Bikes\"}, 'Product Subcategory'[Product Subcategory Name])))",
             plan.Dax);
         Assert.Contains("ORDER BY [__sortKey0] DESC", plan.Dax);
     }
@@ -405,7 +405,7 @@ public sealed class SsasDaxCompilerTests
 
         var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
 
-        Assert.Contains("\"__sortKey0\", [Internet Total Sales]", plan.Dax);
+        Assert.Contains("\"__sortKey0\", IF(ISBLANK([Internet Total Sales]), BLANK(), [Internet Total Sales])", plan.Dax);
         Assert.DoesNotContain("CALCULATE([Internet Total Sales]", plan.Dax);
         Assert.Contains("ORDER BY [__sortKey0] ASC", plan.Dax);
     }
@@ -450,7 +450,7 @@ public sealed class SsasDaxCompilerTests
 
         var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
 
-        Assert.Contains("\"__sortKey0\", [Internet Total Sales]", plan.Dax);
+        Assert.Contains("\"__sortKey0\", IF(ISBLANK([Internet Total Sales]), BLANK(), [Internet Total Sales])", plan.Dax);
         Assert.Contains("ORDER BY [__sortKey0] DESC", plan.Dax);
     }
 
@@ -663,14 +663,11 @@ public sealed class SsasDaxCompilerTests
             "the column axis gets the same flag-before-value rule as rows");
     }
 
-    // A measure sort is a single aggregated key per member, so it cannot decompose per
-    // level. It therefore keeps its existing precedence (first), and the structural flags
-    // follow as tie-breakers -- which still makes the key TOTAL (the point of this task),
-    // while leaving the pre-existing "a measure sort interleaves rollups with details"
-    // behavior unchanged rather than silently redesigning it. Recorded as a limitation in
-    // TASK-0018 and left to the follow-up task.
+    // TASK-0022 replaced the flat measure key with one key per level. This asserts the
+    // interleaved contract on a SINGLE-level axis, where the two are equivalent: the
+    // deepest level removes only the other axis, so it is the same key the flat form used.
     [Fact]
-    public void Compile_MeasureSortWithTotals_KeepsExplicitSortFirstAndStillAppendsStructuralKeys()
+    public void Compile_MeasureSortWithTotals_InterleavesFlagKeyAndValuePerLevel()
     {
         var analysis = Analysis(
             rows: new List<ResolvedFieldItem> { CategoryRow(0) },
@@ -681,12 +678,14 @@ public sealed class SsasDaxCompilerTests
 
         var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
 
+        // Structural flag first: a rollup stays ahead of its own branch whatever the
+        // measure says. Then the level key, then the semantic fallback.
         Assert.True(
-            IndexOfKey(plan.Dax, "[__sortKey0] DESC") < IndexOfKey(plan.Dax, "[__rowTotal0] DESC"),
-            "the user's explicit measure sort must keep precedence over the structural keys");
+            IndexOfKey(plan.Dax, "[__rowTotal0] DESC") < IndexOfKey(plan.Dax, "[__sortKey0] DESC"),
+            "the structural flag must precede the measure key, or a measure sort can put a rollup after its own branch");
         Assert.True(
-            IndexOfKey(plan.Dax, "[__rowTotal0] DESC") < IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC"),
-            "the structural key still precedes the value key it disambiguates");
+            IndexOfKey(plan.Dax, "[__sortKey0] DESC") < IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC"),
+            "the measure key decides sibling order, with the value key only breaking ties");
     }
 
     [Fact]
@@ -708,4 +707,178 @@ public sealed class SsasDaxCompilerTests
             "Top/Bottom's own rank remains the presentation order, with the structural keys behind it");
     }
 
+    // --- TASK-0022: hierarchy-aware nested measure sorting ---------------------------
+    //
+    // A measure sort must order SIBLINGS within their own parent. One flat key per member
+    // scattered a branch's rows by their individual values; one key per level, each the
+    // measure aggregated at that level's ancestor path, is constant across a branch, so the
+    // branch takes its root's position and stays contiguous.
+
+    private static ResolvedFieldItem CountryRow(int index = 0) =>
+        new(ResolvedAxis.Columns, index, "column::Geography::Country", AnalysisObjectKind.Column, "Geography", "Country", "string", null);
+
+    [Fact]
+    public void Compile_NestedMeasureSort_EmitsOneLevelKeyPerFieldInterleavedWithFlagAndValue()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(true, false, true)) with
+        {
+            Sorts = new List<ResolvedSortItem> { MeasureSort(ResolvedAxis.Rows, "Sales", "Total Sales", "desc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // Two levels -> two level keys, in field order.
+        Assert.Contains("\"__sortKey0\"", plan.Dax);
+        Assert.Contains("\"__sortKey1\"", plan.Dax);
+
+        // Level 0: flag, key, value. Then level 1: flag, key, value.
+        var order = new[]
+        {
+            IndexOfKey(plan.Dax, "[__rowTotal0] DESC"),
+            IndexOfKey(plan.Dax, "[__sortKey0] DESC"),
+            IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC"),
+            IndexOfKey(plan.Dax, "[__rowTotal1] DESC"),
+            IndexOfKey(plan.Dax, "[__sortKey1] DESC"),
+            IndexOfKey(plan.Dax, "'Product Subcategory'[Product Subcategory Name] ASC"),
+        };
+        for (var i = 1; i < order.Length; i++)
+        {
+            Assert.True(order[i - 1] < order[i], $"ORDER BY key {i} is out of sequence:\n{plan.Dax}");
+        }
+    }
+
+    [Fact]
+    public void Compile_NestedMeasureSort_OuterLevelKeyRemovesDeeperSameAxisColumns()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(true, false, true)) with
+        {
+            Sorts = new List<ResolvedSortItem> { MeasureSort(ResolvedAxis.Rows, "Sales", "Total Sales", "asc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // Level 0's key must be the ancestor total: the deeper level is taken out of filter
+        // context, which is what makes the key constant across the whole branch.
+        Assert.Contains("\"__sortKey0\", IF(ISBLANK([Total Sales]), BLANK(), CALCULATE([Total Sales], ALL('Product Subcategory'[Product Subcategory Name])))", plan.Dax);
+
+        // The deepest level removes nothing on a rows-only analysis, so it degenerates to
+        // the bare measure -- byte-identical to the flat key this replaced.
+        Assert.Contains("\"__sortKey1\", IF(ISBLANK([Total Sales]), BLANK(), [Total Sales])", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_NestedMeasureSortWithOtherAxis_RemovesBothTheOtherAxisAndDeeperLevels()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            columns: new List<ResolvedFieldItem> { CountryRow(0) },
+            totals: new TotalsFlags(true, true, true)) with
+        {
+            Sorts = new List<ResolvedSortItem> { MeasureSort(ResolvedAxis.Rows, "Sales", "Total Sales", "desc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // One key per target-axis member regardless of how the other axis splits it, AND
+        // constant across the branch.
+        Assert.Contains("\"__sortKey0\", IF(ISBLANK([Total Sales]), BLANK(), CALCULATE([Total Sales], ALL('Geography'[Country], 'Product Subcategory'[Product Subcategory Name])))", plan.Dax);
+        Assert.Contains("\"__sortKey1\", IF(ISBLANK([Total Sales]), BLANK(), CALCULATE([Total Sales], ALL('Geography'[Country])))", plan.Dax);
+    }
+
+    // The TASK-0005 High finding generalized: ALL(...) also clears the query's own Context
+    // Filter on a removed column, so an overlapping filter must be re-applied. That now has
+    // to hold for same-axis removals too, not just the other axis.
+    [Fact]
+    public void Compile_NestedMeasureSort_ReappliesAContextFilterThatOverlapsARemovedSameAxisColumn()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(true, false, true)) with
+        {
+            Sorts = new List<ResolvedSortItem> { MeasureSort(ResolvedAxis.Rows, "Sales", "Total Sales", "desc") },
+            Filters = new List<ResolvedFilterItem>
+            {
+                new("column::Product Subcategory::Product Subcategory Name", "Product Subcategory", "Product Subcategory Name", "string", "include", new List<ResolvedFilterValue> { new("Mountain Bikes", "string") })
+            }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // Level 0 removes the subcategory column, so the active filter on that same column
+        // must be re-applied inside the same CALCULATE -- otherwise the ordering key is
+        // computed over unfiltered data while the cells on screen are filtered.
+        var level0 = plan.Dax.IndexOf("\"__sortKey0\"", StringComparison.Ordinal);
+        var level0End = plan.Dax.IndexOf("\"__sortKey1\"", StringComparison.Ordinal);
+        var level0Expr = plan.Dax[level0..level0End];
+        Assert.Contains("ALL('Product Subcategory'[Product Subcategory Name])", level0Expr);
+        Assert.Contains("Mountain Bikes", level0Expr);
+    }
+
+    [Fact]
+    public void Compile_NestedMeasureSortOnColumns_GetsTheSameTreatmentAsRows()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CountryRow(0) },
+            columns: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(true, true, true)) with
+        {
+            Sorts = new List<ResolvedSortItem> { MeasureSort(ResolvedAxis.Columns, "Sales", "Total Sales", "desc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__colTotal0] DESC") < IndexOfKey(plan.Dax, "[__sortKey0] DESC"),
+            "the column axis interleaves flag, level key and value exactly like rows");
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__sortKey0] DESC") < IndexOfKey(plan.Dax, "[__colTotal1] DESC"),
+            "level 0's key precedes level 1's flag");
+    }
+
+    [Fact]
+    public void Compile_NestedMeasureSortWithSubtotalsOff_StillOrdersSiblingsWithinTheirParent()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(false, false, false)) with
+        {
+            Sorts = new List<ResolvedSortItem> { MeasureSort(ResolvedAxis.Rows, "Sales", "Total Sales", "desc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // No flags exist without ROLLUPADDISSUBTOTAL, but the nesting still holds.
+        Assert.DoesNotContain("__rowTotal", plan.Dax[plan.Dax.IndexOf("ORDER BY", StringComparison.Ordinal)..]);
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__sortKey0] DESC") < IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC"),
+            "level 0 orders by its own measure key first");
+        Assert.True(
+            IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC") < IndexOfKey(plan.Dax, "[__sortKey1] DESC"),
+            "level 1's key only applies within a level-0 group");
+    }
+
+    [Fact]
+    public void Compile_LabelSort_IsUnaffectedByTheNestedMeasureSortPath()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(true, false, true)) with
+        {
+            Sorts = new List<ResolvedSortItem> { LabelSort(ResolvedAxis.Rows, "Product Category", "Product Category Name", "desc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // No measure key at all, and TASK-0018's flag-before-value rule still holds.
+        Assert.DoesNotContain("__sortKey", plan.Dax);
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__rowTotal0] DESC") < IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] DESC"),
+            "label sorts keep TASK-0018 behavior unchanged");
+    }
+
 }
+
