@@ -38,7 +38,8 @@
 | [project/PRODUCT.md](project/PRODUCT.md) | Product problem, users, principles, success metrics | Product scope or UX intent is unclear |
 | [project/REQUIREMENTS.md](project/REQUIREMENTS.md) | MVP scope, priorities, non-goals | Planning or accepting a feature |
 | [project/MVP_ACCEPTANCE.md](project/MVP_ACCEPTANCE.md) | AC-01 through AC-16 | Planning, testing, reviewing |
-| [project/ROADMAP.md](project/ROADMAP.md) | Phases, epics, release gates | Sequencing work |
+| [project/FEATURE_PARITY.md](project/FEATURE_PARITY.md) | Audited capability matrix against Analysis Studio and Excel PivotTables | Asking whether a capability already exists, or sizing a gap |
+| [project/ROADMAP.md](project/ROADMAP.md) | P0–P3 milestones and exit gates; historical MVP phases | Sequencing work |
 | [project/TECH_STACK.md](project/TECH_STACK.md) | Approved stack and selection constraints | Adding packages or infrastructure |
 
 ## Conditional: architecture

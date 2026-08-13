@@ -87,11 +87,13 @@ task's own file. Work not tied to a numbered task is in [CHANGELOG.md](CHANGELOG
   Options: implement before exposing any diagnostics endpoint, remove from the design, or
   schedule for v2. See `docs/tasks/TASK-0016-security-resilience-hardening.md`
   "Pass 1, finding 3".
-- **No SQL Server provisioned.** `SqlPersistence.ConnectionString` points at a local
-  instance that does not exist in the current environment, so Save/Open/Export fail while
-  metadata browsing and queries work. EF Core migrations remain blocked on a
-  `Microsoft.EntityFrameworkCore.Design` transitive vulnerability; hand-written scripts
-  under `Persistence/Sql/` are the interim path.
+- **SQL persistence: solved locally, unprovisioned for a server.** Save/Open/Export work on
+  the development machine against SQL Server LocalDB (`SsasStudioDev`, created from the
+  hand-written scripts under `Persistence/Sql/`); the earlier "no SQL Server installed"
+  blocker was a configuration assumption, not a missing capability. Still open: no
+  server-side instance is provisioned for a deployment, and EF Core migrations remain
+  blocked on a `Microsoft.EntityFrameworkCore.Design` transitive vulnerability, so the
+  hand-written scripts stay the path.
 - Entra ID vs. Windows Integrated/Kerberos for production remains provisional; only
   Windows Integrated is implemented and exercised.
 - Deferred pending a platform choice: full distributed tracing and metrics (needs an

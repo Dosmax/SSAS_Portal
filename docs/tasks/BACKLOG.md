@@ -148,6 +148,143 @@
   **Risk:** high — public metadata contract, member-browsing authorization, saved-analysis
   compatibility. OLS-restricted must stay distinct from merely hidden.
 
+## Milestone-aligned entries (2026-08-13 parity audit)
+
+Shaped from [../project/FEATURE_PARITY.md](../project/FEATURE_PARITY.md) and sequenced by
+[../project/ROADMAP.md](../project/ROADMAP.md). Capabilities the audit found Missing but not
+yet task-shaped stay in the parity matrix until they are promoted here — an unshaped gap is
+recorded honestly rather than given a false ID.
+
+Still P0 and deliberately not task-shaped yet, because each needs a decision before scope
+exists: two-identity RLS/OLS proof (deferred by ADR-010, blocked on controlled identities),
+observability platform choice, load testing at the configured ceilings, deployment and
+rollback validation.
+
+- **TASK-0024 — Prove Kerberos constrained delegation end to end.**
+  **User problem:** deployed behind IIS under a service account, every user would reach SSAS
+  as that account and per-user RLS would silently stop applying. Nobody would see an error —
+  they would see someone else's numbers.
+  **Outcome:** a second user's query provably reaches SSAS as themselves through a deployed
+  topology, not through the developer's own process identity.
+  **Scope:** a delegation-capable host configuration; SPN and constrained-delegation setup;
+  an end-to-end proof that `identitySource` is delegation rather than
+  `ProcessIdentityFallback`; a runbook entry for diagnosing the failure mode.
+  **Non-goals:** Entra ID; changing the authentication scheme; any application-layer
+  security trimming as a workaround.
+  **Dependencies:** a domain-joined environment and someone who can create SPNs. Neither is
+  available on the development machine.
+  **Risk:** high — the single largest production risk in the product.
+  **Impact:** infrastructure and configuration; little or no application code.
+  **Security:** this IS the security boundary. A partial pass is a fail: if delegation works
+  for one identity and silently falls back for another, RLS is not enforced.
+  **Acceptance:** two identities in different SSAS roles retrieve different authorized data
+  through the deployed topology, with logs showing delegation for both.
+  **Tests:** unskip `RlsOlsTwoIdentityProofTests`; assert the resolved identity source.
+  **Manual:** sign in as a second user on a deployed instance and compare results.
+
+- **TASK-0025 — Decide and enforce the RBAC model.**
+  **User problem:** `docs/architecture/SECURITY.md` specifies four roles gating generated DAX
+  and technical metadata; the codebase has zero role or claims checking. It is safe today
+  only because no endpoint exposes that data to anyone — a design-versus-implementation gap
+  that will be filled by accident the first time someone adds a diagnostics endpoint.
+  **Outcome:** either roles are enforced, or the design stops promising them.
+  **Scope:** a scope decision first (implement now / remove from the design / schedule for
+  v2), then the chosen path. If implemented: claims-based authorization, one gate per
+  documented role, and the diagnostics surface those roles exist to protect.
+  **Non-goals:** per-analysis sharing permissions (P3, and dependent on this decision);
+  replacing SSAS as the authority for data security.
+  **Dependencies:** none technically; the decision is the blocker.
+  **Risk:** high — it changes what an authenticated user may see.
+  **Impact:** backend authorization, and any future diagnostics UI.
+  **Security:** roles must gate generated DAX, technical metadata and correlation-level
+  diagnostics. They must never be used to trim result data — SSAS remains authoritative.
+  **Acceptance:** every documented role is either enforced or removed from the design, with
+  no third state.
+  **Tests:** positive and negative authorization per role; a negative test proving an
+  unauthorized role cannot read generated DAX.
+  **Manual:** exercise the diagnostics surface as an unauthorized user.
+
+- **TASK-0026 — SSAS metadata fidelity: folders, descriptions, perspectives, KPIs, measure groups.**
+  **User problem:** the explorer is flat within a table. On a real model that means hundreds
+  of fields in one list, with no way to find the ones a modeler grouped together, and no
+  description to disambiguate two similar names.
+  **Outcome:** the explorer reflects how the model was authored.
+  **Scope:** read display folders, descriptions, perspectives, KPIs and measure groups from
+  the `TMSCHEMA_*` rowsets; extend the public metadata DTO deliberately, one property at a
+  time; render folders as tree structure and descriptions as accessible help text.
+  **Non-goals:** translations and synonyms (separate, and they need a locale decision);
+  Detail Rows Expressions (belongs with drill-through); any model editing.
+  **Dependencies:** TASK-0023 slice B, so the payload is cleaned before it grows.
+  **Risk:** medium — public contract expansion, and every new property is a potential leak.
+  **Impact:** metadata service, DTO and mapper, explorer tree.
+  **Security:** each new property is judged on its own: a description is authored prose and
+  may be shown; anything that names an object the caller cannot otherwise see is not.
+  Perspectives must never be used as a security boundary — they are a convenience view.
+  **Acceptance:** a model with folders browses as a folder tree; hidden objects stay absent.
+  **Tests:** reader tests per rowset; DTO boundary tests per added property; explorer tree
+  tests for folder nesting and for a model that declares none.
+  **Manual:** browse a folder-organized model and confirm the structure matches Excel's field
+  list for the same model.
+
+- **TASK-0027 — Advanced label, value and date filters.**
+  **User problem:** filtering is member include/exclude only. "Accounts containing SALARY",
+  "amounts over 1M", "the last three periods" all require picking members by hand.
+  **Outcome:** operator-based filters alongside member selection.
+  **Scope:** a typed operator vocabulary (contains, begins with, between, greater than, top
+  of period, relative date) compiled server-side into DAX; UI per data type; filters
+  participate in the existing analysis definition and undo history.
+  **Non-goals:** arbitrary user expressions in any form; client-side filtering of results.
+  **Dependencies:** none.
+  **Risk:** high — it is DAX compilation, so the compiler and literal-serialization gates
+  apply.
+  **Impact:** validator, compiler, filter UI, persistence shape.
+  **Security:** operators are a closed vocabulary; operands are typed literals serialized
+  through the existing path. No operand ever reaches DAX as raw text.
+  **Acceptance:** each operator returns the same rows the equivalent manual member selection
+  would; an unknown operator is refused, not ignored.
+  **Tests:** compiler tests per operator including special characters and type mismatches;
+  negative tests for unknown operators.
+  **Manual:** filter accounts by text, amounts by value, and periods by relative date.
+
+- **TASK-0028 — Typed Show Values As calculations.**
+  **User problem:** every comparison — share of parent, share of total, difference from last
+  period — has to be done outside the tool.
+  **Outcome:** a measure can be presented as a declared calculation without anyone writing
+  DAX.
+  **Scope:** a closed set of calculation kinds (% of parent row/column, % of grand total,
+  difference from, running total), compiled server-side and evaluated by SSAS; the crosstab
+  shows the calculated presentation alongside or in place of the base measure.
+  **Non-goals:** user-authored expressions; unrestricted calculated measures; recomputing
+  anything in JavaScript.
+  **Dependencies:** deterministic ordering (done) — a running total is meaningless without it.
+  **Risk:** high — compiler work, and a wrong result here is invisible to the user.
+  **Impact:** validator, compiler, transformer, crosstab, exports.
+  **Security:** the kind is an enum, never text; the base measure must already be authorized.
+  **Acceptance:** each kind matches the equivalent PivotTable calculation on the same model;
+  grid and both exports agree.
+  **Tests:** compiler tests per kind; a percentage-of-parent test on a ragged hierarchy;
+  export-agreement tests.
+  **Manual:** apply each kind and reconcile one row against Excel.
+
+- **TASK-0029 — Drill-through / Show Details.**
+  **User problem:** a user who spots an odd number cannot see what makes it up without
+  leaving for another tool.
+  **Outcome:** the rows behind a cell, bounded and authorized.
+  **Scope:** read Detail Rows Expressions where the model defines them, fall back to the
+  model's default detail behavior where it does not; a bounded, cancellable, exportable
+  detail result; explicit truncation.
+  **Non-goals:** unbounded extraction; a general table browser; any path that returns rows
+  the caller's RLS would not allow.
+  **Dependencies:** TASK-0026 (Detail Rows Expressions come with the metadata slice).
+  **Risk:** high — it returns row-level data, which is exactly what RLS governs.
+  **Impact:** metadata, a new query path, a new result surface, exports.
+  **Security:** the detail query runs under the same effective identity as everything else;
+  RLS does the filtering; the row cap is explicit and surfaced, never silent.
+  **Acceptance:** detail rows for a cell reconcile to that cell's value; a restricted user
+  sees fewer rows without being told why.
+  **Tests:** authorization tests; truncation tests; a reconciliation test.
+  **Manual:** drill a cell, export the detail, reconcile the total.
+
 ## User-requested features (beyond original backlog)
 
 - ~~TASK-0017 — Hierarchy/Level browsing and "Run Query" button.~~ Done, see
