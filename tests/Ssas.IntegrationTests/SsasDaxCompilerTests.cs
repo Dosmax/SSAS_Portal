@@ -550,4 +550,162 @@ public sealed class SsasDaxCompilerTests
 
         Assert.Equal(columnPlan.Dax, levelPlan.Dax);
     }
+    // --- TASK-0018: deterministic axis ordering -------------------------------------
+    //
+    // The defect was never a missing ORDER BY -- one has always been emitted, with every
+    // axis field appended ASC as a tie-breaker. The defect is that those keys read only the
+    // GROUPING VALUES, and a rollup row can carry values identical to a deeper row (a
+    // ragged hierarchy padded with blanks, or a member whose remaining levels are blank).
+    // Tied rows have no guaranteed order in DAX, so the same analysis could come back in a
+    // different physical order between runs. ROLLUPADDISSUBTOTAL already emits a per-field
+    // subtotal flag that distinguishes exactly those rows; it simply was not in the key.
+
+    private static int IndexOfKey(string dax, string key)
+    {
+        var orderBy = dax.IndexOf("ORDER BY", StringComparison.Ordinal);
+        Assert.True(orderBy >= 0, "the compiler must always emit an ORDER BY");
+        var index = dax.IndexOf(key, orderBy, StringComparison.Ordinal);
+        Assert.True(index >= 0, $"ORDER BY must contain '{key}'. Actual:\n{dax[orderBy..]}");
+        return index;
+    }
+
+    [Fact]
+    public void Compile_TotalsOnWithoutExplicitSort_OrdersBySubtotalFlagBeforeItsOwnFieldValue()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(true, false, true));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // One flag per rolled-up field, each ahead of that field's own value key.
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__rowTotal0] DESC") < IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC"),
+            "field 0's subtotal flag must precede field 0's value");
+        Assert.True(
+            IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC") < IndexOfKey(plan.Dax, "[__rowTotal1] DESC"),
+            "field 0's value must precede field 1's flag: the key is lexicographic, level by level");
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__rowTotal1] DESC") < IndexOfKey(plan.Dax, "'Product Subcategory'[Product Subcategory Name] ASC"),
+            "field 1's subtotal flag must precede field 1's value");
+    }
+
+    // THE GATE for flag-before-value. Under a DESC label sort a rollup row's own value
+    // column is BLANK, and BLANK sorts LAST in DESC -- so a key of "value DESC, flag DESC"
+    // would place each subtotal AFTER the detail rows it summarizes. Putting the flag first
+    // makes the structural relationship independent of the direction the user chose.
+    [Fact]
+    public void Compile_LabelSortDescendingWithTotals_KeepsSubtotalAheadOfItsOwnDetailRows()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(true, false, true)) with
+        {
+            Sorts = new List<ResolvedSortItem> { LabelSort(ResolvedAxis.Rows, "Product Category", "Product Category Name", "desc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__rowTotal0] DESC") < IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] DESC"),
+            "the subtotal flag must come BEFORE the user's DESC value key, or a DESC sort puts each subtotal after its own details");
+    }
+
+    [Fact]
+    public void Compile_LabelSortAscendingWithTotals_KeepsTheSameStructuralPrecedence()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(true, false, true)) with
+        {
+            Sorts = new List<ResolvedSortItem> { LabelSort(ResolvedAxis.Rows, "Product Category", "Product Category Name", "asc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__rowTotal0] DESC") < IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC"),
+            "ASC and DESC must share one structural rule, not two");
+    }
+
+    [Fact]
+    public void Compile_TotalsOff_EmitsNoSubtotalFlagKeys()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(false, false, false));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // No ROLLUPADDISSUBTOTAL means no flag columns exist to order by; the value keys
+        // alone are already a total order, because every row is full detail.
+        Assert.DoesNotContain("__rowTotal", plan.Dax[plan.Dax.IndexOf("ORDER BY", StringComparison.Ordinal)..]);
+        Assert.Contains(
+            "ORDER BY 'Product Category'[Product Category Name] ASC, 'Product Subcategory'[Product Subcategory Name] ASC",
+            plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_ColumnAxisTotals_GetsTheSameStructuralKeysAsRows()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0) },
+            columns: new List<ResolvedFieldItem> { SubcategoryRow(0) },
+            totals: new TotalsFlags(true, true, true));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__rowTotal0] DESC") < IndexOfKey(plan.Dax, "[__colTotal0] DESC"),
+            "row-axis keys still precede column-axis keys, so the transformer's axis grouping stays coherent");
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__colTotal0] DESC") < IndexOfKey(plan.Dax, "'Product Subcategory'[Product Subcategory Name] ASC"),
+            "the column axis gets the same flag-before-value rule as rows");
+    }
+
+    // A measure sort is a single aggregated key per member, so it cannot decompose per
+    // level. It therefore keeps its existing precedence (first), and the structural flags
+    // follow as tie-breakers -- which still makes the key TOTAL (the point of this task),
+    // while leaving the pre-existing "a measure sort interleaves rollups with details"
+    // behavior unchanged rather than silently redesigning it. Recorded as a limitation in
+    // TASK-0018 and left to the follow-up task.
+    [Fact]
+    public void Compile_MeasureSortWithTotals_KeepsExplicitSortFirstAndStillAppendsStructuralKeys()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0) },
+            totals: new TotalsFlags(true, false, true)) with
+        {
+            Sorts = new List<ResolvedSortItem> { MeasureSort(ResolvedAxis.Rows, "Sales", "Total Sales", "desc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__sortKey0] DESC") < IndexOfKey(plan.Dax, "[__rowTotal0] DESC"),
+            "the user's explicit measure sort must keep precedence over the structural keys");
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__rowTotal0] DESC") < IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC"),
+            "the structural key still precedes the value key it disambiguates");
+    }
+
+    [Fact]
+    public void Compile_TopBottomWithTotals_SelectsTheSetFirstAndStillOrdersDeterministically()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0) },
+            totals: new TotalsFlags(true, false, true)) with
+        {
+            TopBottom = new ResolvedTopBottomItem(ResolvedAxis.Rows, "Sales", "Total Sales", "top", 3)
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // TOPN still restricts the set in its own DEFINE block, ahead of presentation.
+        Assert.Contains("TOPN(", plan.Dax);
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__sortKey0] DESC") < IndexOfKey(plan.Dax, "[__rowTotal0] DESC"),
+            "Top/Bottom's own rank remains the presentation order, with the structural keys behind it");
+    }
+
 }

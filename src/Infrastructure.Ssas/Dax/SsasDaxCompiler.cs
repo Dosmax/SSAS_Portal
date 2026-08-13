@@ -169,9 +169,38 @@ public sealed class SsasDaxCompiler : IDaxCompiler
         var axisFields = axis == ResolvedAxis.Rows ? analysis.Rows : analysis.Columns;
         var otherFields = axis == ResolvedAxis.Rows ? analysis.Columns : analysis.Rows;
         var explicitSorts = (analysis.Sorts ?? Array.Empty<ResolvedSortItem>()).Where(s => s.Target == axis).ToList();
+        var isRow = axis == ResolvedAxis.Rows;
+        var totalsRequested = isRow ? analysis.Totals.Rows : analysis.Totals.Columns;
 
         var keys = new List<OrderKey>();
         var coveredLabelFields = new HashSet<(string TableName, string MemberName)>();
+
+        // TASK-0018. The subtotal flag for field i, emitted by ROLLUPADDISSUBTOTAL in
+        // AppendAxis, is TRUE exactly when field i is rolled up on this row. It is what
+        // distinguishes rows that are otherwise INDISTINGUISHABLE to ORDER BY: a rollup and
+        // a deeper row can carry identical values in every grouping column (a ragged
+        // hierarchy padded with blanks, or a member whose remaining levels are all blank),
+        // and DAX guarantees no stable order between tied rows.
+        //
+        // Emitted DESC and BEFORE the field's own value key, not after. That position is
+        // what makes the contract hold in BOTH directions:
+        //   - DESC on a boolean puts TRUE first, so the rollup precedes the details it
+        //     summarizes, and the grand total (every flag TRUE) precedes everything.
+        //   - Placing it AFTER the value would make correctness depend on where BLANK
+        //     sorts: a rollup's own value column is BLANK, which sorts first under ASC but
+        //     LAST under DESC -- so a label sort DESC would put each subtotal *after* its
+        //     own detail rows. Covered by SsasDaxCompilerTests'
+        //     "label DESC keeps the subtotal ahead of its own detail rows".
+        OrderKey? SubtotalFlagKey(int fieldIndex)
+        {
+            if (!totalsRequested)
+            {
+                return null;
+            }
+
+            var alias = isRow ? Naming.RowTotalFlagAlias(fieldIndex) : Naming.ColumnTotalFlagAlias(fieldIndex);
+            return new OrderKey(Naming.AliasReaderName(alias), "DESC");
+        }
 
         foreach (var sort in explicitSorts)
         {
@@ -179,6 +208,16 @@ public sealed class SsasDaxCompiler : IDaxCompiler
             if (sort.Kind == ResolvedSortKind.Label)
             {
                 coveredLabelFields.Add((sort.TableName, sort.MemberName));
+
+                // Structural key first, so an explicitly sorted level still keeps its own
+                // rollup ahead of its details in either direction. The user's chosen
+                // direction still decides the order of the members themselves.
+                var fieldIndex = IndexOfField(axisFields, sort.TableName, sort.MemberName);
+                if (fieldIndex >= 0 && SubtotalFlagKey(fieldIndex) is { } flag)
+                {
+                    keys.Add(flag);
+                }
+
                 keys.Add(new OrderKey(DaxIdentifierQuoting.QuoteColumn(sort.TableName, sort.MemberName), direction));
             }
             else
@@ -195,17 +234,36 @@ public sealed class SsasDaxCompiler : IDaxCompiler
             keys.Add(new OrderKey(Naming.AliasReaderName(alias), direction));
         }
 
-        foreach (var field in axisFields)
+        for (var i = 0; i < axisFields.Count; i++)
         {
+            var field = axisFields[i];
             if (coveredLabelFields.Contains((field.TableName, field.MemberName)))
             {
                 continue;
+            }
+
+            if (SubtotalFlagKey(i) is { } flag)
+            {
+                keys.Add(flag);
             }
 
             keys.Add(new OrderKey(DaxIdentifierQuoting.QuoteColumn(field.TableName, field.MemberName), "ASC"));
         }
 
         return keys;
+    }
+
+    private static int IndexOfField(IReadOnlyList<ResolvedFieldItem> fields, string tableName, string memberName)
+    {
+        for (var i = 0; i < fields.Count; i++)
+        {
+            if (fields[i].TableName == tableName && fields[i].MemberName == memberName)
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>

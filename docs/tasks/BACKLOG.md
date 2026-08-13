@@ -56,24 +56,72 @@
   upgrade the dependency chain that pulls it in, or record an accepted-risk decision with
   the reasoning. Must be closed (either way) before a production deployment.
 
-- **TASK-0018 — Define the default row/column axis ordering when no explicit sort is
-  active.** `SUMMARIZECOLUMNS` + `ROLLUPADDISSUBTOTAL` is compiled without an `ORDER BY`
-  unless the user asked for a sort, and DAX guarantees no order in that case. Measured
-  against the real server (`IncomeStatementsCube`, Account OCG Hierarchy): rollup and
-  detail rows arrive interleaved, depths in arrival order `6 4 0 2 3 1 5 1 2 4 5 3 6 ...`.
-  The Compact tree builder (`src/Web/src/features/crosstab/compactRows.ts`) already groups
-  members into a real parent-before-children arrangement, but it deliberately preserves the
-  RECEIVED order among siblings so that an explicit sort still wins — which means sibling
-  order is currently non-deterministic when there is no explicit sort. Two runs of the same
-  analysis can legitimately list the same siblings differently, and Tabular layout and
-  exports inherit the same non-determinism.
-  Scope: decide the expected ordering contract first (natural key order per level? the
-  hierarchy's own `ordinal`? a documented default `ORDER BY`?), then implement. Do NOT
-  change the compiled DAX before that contract is agreed — an `ORDER BY` added to every
-  query has a real cost at the row counts this project now allows (100,000 visible axis
-  members), and the right answer may be a client-side sort instead.
-  Raised by the Compact-layout investigation; see `docs/CHANGELOG.md` "Blank rows in the
-  Compact layout".
+- ~~**TASK-0018 — Deterministic axis ordering.**~~ Implemented, pending PO validation; see
+  `docs/tasks/TASK-0018-deterministic-axis-ordering.md`.
+  **This entry's original premise was wrong and is corrected here:** it claimed the compiler
+  emitted no `ORDER BY`. It always has, with every axis field appended ASC as a tie-breaker.
+  The real defect was that those keys read only the grouping VALUES, so a rollup row and the
+  deeper rows it summarizes could tie — ragged padding, all-blank members — and DAX orders
+  tied rows arbitrarily. Fixed by adding the `IsSubtotal` flag columns ROLLUPADDISSUBTOTAL
+  already emits to the `ORDER BY`, ahead of each field's own value key. Sort By Column is
+  split out as TASK-0021.
+
+- **TASK-0022 — Hierarchy-aware nested measure sorting.** P0, blocks hierarchical parity.
+  **User problem:** sorting a hierarchy by a measure currently sorts every row globally by
+  its own aggregated value, so parents land after descendants and branches interleave.
+  Proven on the real server (`Account OCG Hierarchy`, 3 levels, 53 rows, `Actual`): DESC
+  gave 12 parent-after-descendant positions and 3 branch re-entries; ASC gave 36 and 2.
+  Compact masks it by rebuilding the tree client-side while Tabular, CSV and XLSX show the
+  payload order — so the layouts disagree, which is itself a defect.
+  **Outcome:** a measure sort orders SIBLINGS within each parent, the whole branch travels
+  with the member it belongs to, and every consumer sees one sequence.
+  **Scope:** a per-level ordering key in `SsasDaxCompiler` — for each axis level, the
+  measure aggregated at that level's own ancestor path — composed as: ancestor path,
+  `IsSubtotal DESC`, that level's measure key, then the existing semantic tie-breaker.
+  Server-side only.
+  **Non-goals:** moving ordering to the frontend or the transformer; letting Compact keep
+  compensating for a different payload order; changing what TASK-0018 already fixed.
+  **Dependencies:** TASK-0018.
+  **Risk:** high — DAX compiler; architect and security-reviewer gates apply. Cost driver:
+  one extra aggregated sort-key column per axis level, so a 6-level hierarchy adds 6
+  `CALCULATE` projections. Needs measurement against the 100,000-member ceiling before
+  acceptance.
+  **Impact:** backend only. Frontend unchanged; `compactRows.ts` reverts to defence in
+  depth rather than compensation.
+  **Security:** sort keys keep resolving from the caller's own authorized metadata; no new
+  request-supplied identifier.
+  **Acceptance:** parent immediately precedes its descendants under measure ASC and DESC;
+  two branches stay contiguous; ties fall back to the semantic key; Compact, Tabular, CSV
+  and XLSX return the same semantic sequence.
+  **Tests:** compiler tests for the composed key; payload-level contiguity assertions
+  (parent-before-descendant count = 0, branch re-entries = 0) rather than ORDER BY string
+  fragments; a real-SSAS proof on `Account OCG Hierarchy`.
+  **Manual:** sort by `Actual` and confirm each parent keeps its own children beneath it.
+
+- **TASK-0021 — Model-defined semantic ordering (Sort By Column).**
+  **User problem:** month names, fiscal periods, and any label whose alphabetical order is
+  not its business order sort alphabetically today. TASK-0018 made ordering deterministic,
+  but deterministic is not the same as semantically correct.
+  **Outcome:** an axis field orders by the order its model author defined.
+  **Scope:** read SortByColumn (TMSCHEMA_COLUMNS) in `AdomdSsasMetadataService`; add it to
+  the `ModelMetadata` contract; resolve it in `AnalysisValidator` like any other authorized
+  object; use it as the ordering expression in `SsasDaxCompiler` in place of the displayed
+  column, falling back to TASK-0018 behavior when the model defines none.
+  **Non-goals:** client-side ordering; user-chosen sort columns; any other metadata
+  expansion (display folders, KPIs, translations) — separate P1 work.
+  **Dependencies:** TASK-0018 committed first.
+  **Risk:** high — DAX compiler plus metadata contract, so architect and security-reviewer
+  gates apply.
+  **Impact:** backend only (metadata service, contract, validator, compiler).
+  **Security:** the sort column must be resolved from the caller's own authorized metadata
+  snapshot, never accepted from the request, or it becomes a new way to reference a hidden
+  or OLS-restricted column.
+  **Acceptance:** a month-name or fiscal-period field orders by its model-defined key in
+  both layouts and both export formats; a field with no Sort By Column keeps TASK-0018's
+  deterministic fallback; ordering stays deterministic across repeated runs.
+  **Tests:** compiler tests for the substituted ordering expression and for the fallback;
+  a real-SSAS proof against a fiscal-period field on the corporate model.
+  **Manual:** put Fiscal Period on Rows and confirm chronological, not alphabetical, order.
 
 ## User-requested features (beyond original backlog)
 
@@ -81,3 +129,4 @@
   `docs/tasks/TASK-0017-hierarchy-level-browsing-and-run-query.md` (implementation +
   independent security-reviewer/code-reviewer pass; no blocking findings, 3 test-coverage
   gaps closed).
+
