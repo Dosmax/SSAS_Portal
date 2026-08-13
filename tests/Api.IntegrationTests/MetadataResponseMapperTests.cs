@@ -38,8 +38,12 @@ public sealed class MetadataResponseMapperTests
                         new List<LevelMetadata>
                         {
                             new("Category", true, 0, "Category", "string"),
-                            // A level whose own visibility is false -- what an OLS-restricted
-                            // column produces upstream. It must not reach the browser either.
+                            // Defensive: the reader cannot currently produce a hidden level
+                            // inside a visible hierarchy -- since TASK-0023 a level follows
+                            // its hierarchy's flag, and an OLS-restricted column removes the
+                            // level entirely rather than hiding it. This asserts the mapper's
+                            // own filter holds anyway, so a future reader change cannot leak
+                            // through it unnoticed.
                             new("Sort Order", false, 1, HiddenColumn, "int64")
                         }),
                     new(
@@ -70,6 +74,39 @@ public sealed class MetadataResponseMapperTests
         var hierarchy = Assert.Single(table.Hierarchies);
         Assert.Equal("Category Hierarchy", hierarchy.Name);
         Assert.Equal(new[] { "Category" }, hierarchy.Levels.Select(l => l.Name).ToArray());
+    }
+
+    [Fact]
+    public void ToResponse_OmitsATableLeftWithNothingVisible()
+    {
+        var metadata = new ModelMetadata(
+            "model-1",
+            "TestCube",
+            new List<TableMetadata>
+            {
+                // Visible table, but every child hidden: its name is the only thing it would
+                // contribute, and the caller can act on none of it.
+                new(
+                    "Internal Staging",
+                    true,
+                    new List<ColumnMetadata> { new("Key", "int64", false) },
+                    new List<MeasureMetadata> { new("Internal Cost", false, "decimal", null) },
+                    new List<HierarchyMetadata>
+                    {
+                        new("Hidden Hierarchy", false, new List<LevelMetadata> { new("Key", true, 0, "Key", "int64") })
+                    }),
+                new(
+                    "Product",
+                    true,
+                    new List<ColumnMetadata> { new("Category", "string", true) },
+                    Array.Empty<MeasureMetadata>(),
+                    Array.Empty<HierarchyMetadata>())
+            },
+            DateTimeOffset.UtcNow);
+
+        var response = MetadataResponseMapper.ToResponse(metadata);
+
+        Assert.Equal(new[] { "Product" }, response.Tables.Select(t => t.Name).ToArray());
     }
 
     [Fact]

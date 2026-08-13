@@ -140,11 +140,16 @@ public sealed class AdomdMetadataProofTests
         Assert.Equal("Fiscal Year", fiscalYear.ColumnName);
         Assert.NotEqual(calendarYear.ColumnName, fiscalYear.ColumnName);
 
-        // Both levels' DataType/visibility are copied straight from their resolved
-        // column, matching that column's own entry in dateTable.Columns exactly.
+        // DataType is copied straight from the resolved column. VISIBILITY IS NOT, since
+        // TASK-0023: a level follows its hierarchy's flag alone, so a level over a hidden
+        // column stays visible. Adventure Works has no hierarchy level over a hidden column,
+        // so this fixture cannot demonstrate the divergence -- asserting equality here would
+        // pass by coincidence and read as though the old fold were still in force. The
+        // divergence is proven offline instead, in ColumnAuthorizationTests and
+        // MetadataResponseMapperTests, and against the corporate model in the task file.
         var calendarYearColumn = dateTable.Columns.Single(c => c.Name == "Calendar Year");
         Assert.Equal(calendarYearColumn.DataType, calendarYear.DataType);
-        Assert.Equal(calendarYearColumn.IsVisible, calendarYear.IsVisible);
+        Assert.Equal(calendarHierarchy.IsVisible, calendarYear.IsVisible);
 
         // Same duplication-per-cube/perspective-context root cause as tables/columns/
         // measures (see the matching regression comment above): every hierarchy and level

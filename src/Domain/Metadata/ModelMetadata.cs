@@ -64,17 +64,19 @@ public sealed record HierarchyMetadata(
 /// an ordinary column reference to that same table/column.
 /// </summary>
 /// <param name="IsVisible">
-/// The ONE deliberate exception to "never pre-combine visibility" in this codebase:
-/// <c>TMSCHEMA_LEVELS</c> has no <c>IsHidden</c> of its own to preserve separately, so this
-/// is already <c>!hierarchy.IsHidden &amp;&amp; resolvedColumn.IsVisible</c> at read time
-/// (<c>AdomdSsasMetadataService.ReadHierarchiesByTable</c>).
+/// <c>TMSCHEMA_LEVELS</c> has no <c>IsHidden</c> of its own, so this is derived at read time
+/// (<c>AdomdSsasMetadataService.ReadHierarchiesByTable</c>) -- from the HIERARCHY's flag
+/// alone, since TASK-0023.
 ///
-/// That fold has a cost the exception was not weighed against, measured while investigating
-/// TASK-0021: model authors hide a level's underlying column precisely because the hierarchy
-/// is the intended way in, so folding it here removes the level. On the corporate income
-/// statements model this drops 19 of 86 levels and, with them, 9 of 18 visible hierarchies --
-/// every fiscal-period one. TASK-0023 owns undoing it; hidden and OLS-restricted must be
-/// separated first, since only the second should still remove a level.
+/// It used to also fold in the resolved column's visibility, and that inverted the model
+/// author's intent: they hide a level's underlying column precisely because the hierarchy is
+/// the intended way in. Measured on the corporate income statements model, the fold removed
+/// 19 of 86 levels and with them 9 of 18 visible hierarchies -- every fiscal-period one.
+///
+/// OLS still removes a level, by a different route: an OLS-restricted column never enters
+/// the caller's <c>TMSCHEMA_COLUMNS</c> rowset, so the level fails to resolve and is excluded
+/// before this flag is ever computed. Hidden and restricted are no longer the same thing, and
+/// only the second still removes a level.
 /// </param>
 public sealed record LevelMetadata(
     string Name,

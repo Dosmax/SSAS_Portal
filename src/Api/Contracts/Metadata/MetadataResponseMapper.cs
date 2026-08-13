@@ -23,11 +23,18 @@ namespace SsasStudio.Api.Contracts.Metadata;
 /// </summary>
 public static class MetadataResponseMapper
 {
+    // The second Where drops a table left with nothing visible: it would carry only its own
+    // name, which is one more object named than the caller can act on. The browser already
+    // skipped such tables; dropping them here keeps the contract's promise literal.
     public static ModelMetadataResponse ToResponse(ModelMetadata metadata) =>
         new(
             metadata.ModelId,
             metadata.CubeName,
-            metadata.Tables.Where(t => t.IsVisible).Select(ToResponse).ToList(),
+            metadata.Tables
+                .Where(t => t.IsVisible)
+                .Select(ToResponse)
+                .Where(t => t.Columns.Count > 0 || t.Measures.Count > 0 || t.Hierarchies.Count > 0)
+                .ToList(),
             metadata.RetrievedAtUtc);
 
     private static TableMetadataResponse ToResponse(TableMetadata table) =>
