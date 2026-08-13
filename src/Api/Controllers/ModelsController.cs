@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SsasStudio.Api.Contracts.Metadata;
 using SsasStudio.Api.Correlation;
 using SsasStudio.Domain.Connections;
 using SsasStudio.Domain.Diagnostics;
@@ -37,11 +38,16 @@ public sealed class ModelsController : ControllerBase
     // modelId must match an entry from GET /api/v1/connections; there is no path that
     // accepts a raw server/catalog from the caller.
     [HttpGet("{modelId}/metadata")]
-    public async Task<ActionResult<ModelMetadata>> GetMetadata(string modelId, CancellationToken cancellationToken)
+    public async Task<ActionResult<ModelMetadataResponse>> GetMetadata(string modelId, CancellationToken cancellationToken)
     {
         var context = BuildContext(modelId);
         var metadata = await _metadataService.GetMetadataAsync(context, cancellationToken);
-        return Ok(metadata);
+
+        // The internal snapshot never goes on the wire directly: MetadataResponseMapper is
+        // the one place that decides what the browser sees, so an internal property added
+        // to ModelMetadata (TASK-0021 resolved a hidden model sort target onto it) cannot
+        // leak by simply existing.
+        return Ok(MetadataResponseMapper.ToResponse(metadata));
     }
 
     // POST /api/v1/models/{modelId}/reference-query
