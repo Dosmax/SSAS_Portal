@@ -5,7 +5,7 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [BACKLOG.md](BACKLOG.md), [../architecture/DAX_COMPILER.md](../architecture/DAX_COMPILER.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Done for DEFAULT and LABEL sorts, approved by the PO with the reduced scope below. Hierarchy-aware measure sorting is TASK-0022; model-defined semantic ordering is TASK-0021.
+Status: Done for DEFAULT and LABEL sorts. PO manual validation PASSED. Hierarchy-aware measure sorting is TASK-0022; model-defined semantic ordering is TASK-0021.
 Owner: Unassigned
 Risk: high (`.vibe/risk-policy.yaml`: "DAX compiler or literal serialization")
 Acceptance IDs: AC-07 (result fidelity), AC-09 (sort/Top N)
@@ -144,3 +144,17 @@ it honestly; deferred to load testing.
 
 These assert key ORDER (relative index), not just string presence, so a reordering
 regression fails them.
+
+## PO manual validation
+
+PASS. Carried out by the PO against the running portal on the corporate development
+connection. Scenarios the PO reported checking: default sort; measure sort ASC and DESC;
+Grand Total placement; parent-before-child precedence; branch contiguity; Compact and
+Tabular; a Context Filter; Top/Bottom N; the real `(Blank)` member; CSV and XLSX export;
+repeating the same query; the browser console; and perceived performance. No visible
+defect was found.
+
+Recorded as reported, without inflation: this is the PO's own confirmation that the
+listed scenarios behaved correctly in the real application. It is not a per-scenario
+evidence capture, and no automated end-to-end run backs it -- no browser-automation tool
+is installed on this machine.

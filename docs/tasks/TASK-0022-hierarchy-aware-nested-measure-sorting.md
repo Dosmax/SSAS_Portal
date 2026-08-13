@@ -5,7 +5,7 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [BACKLOG.md](BACKLOG.md), [TASK-0018-deterministic-axis-ordering.md](TASK-0018-deterministic-axis-ordering.md), [../architecture/DAX_COMPILER.md](../architecture/DAX_COMPILER.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Implementation and automated validation complete. Manual PO validation PENDING -- PO unavailable during the autonomous session.
+Status: Done. Implementation, automated validation and PO manual validation all complete. Independent review gate recorded below.
 Owner: Unassigned
 Risk: high (`.vibe/risk-policy.yaml`: "DAX compiler or literal serialization")
 Acceptance IDs: AC-07 (result fidelity), AC-09 (sort/Top N)
@@ -160,3 +160,53 @@ reviewer pass.
 ## Pending
 
 Manual PO validation: PENDING -- PO unavailable.
+
+## PO manual validation
+
+PASS. Carried out by the PO against the running portal on the corporate development
+connection. Scenarios the PO reported checking: default sort; measure sort ASC and DESC;
+Grand Total placement; parent-before-child precedence; branch contiguity; Compact and
+Tabular; a Context Filter; Top/Bottom N; the real `(Blank)` member; CSV and XLSX export;
+repeating the same query; the browser console; and perceived performance. No visible
+defect was found.
+
+Recorded as reported, without inflation: this is the PO's own confirmation that the
+listed scenarios behaved correctly in the real application. It is not a per-scenario
+evidence capture, and no automated end-to-end run backs it -- no browser-automation tool
+is installed on this machine.
+
+## Independent review gate
+
+Both reviews ran as independent sub-agents over `d16cf5d` and `d9b04a6`.
+
+**Security review: PASS.** No Critical, High or Medium findings. Confirmed the single DAX
+assembly path, identifier quoting and literal serialization, that RLS/OLS cannot be widened
+by the new `ALL()` over already-authorized columns, that the overlapping Context Filter
+re-application is correct for same-axis removals, that the blank guard cannot mask a real
+zero or negative measure, that no request-supplied text reaches `ORDER BY` or the
+compiler-generated aliases, and that no sensitive data is exposed in logs, tests or docs.
+Two Low findings, both non-blocking: the sort-precedence gap below, and the
+already-disclosed unbenchmarked ceiling.
+
+**Code review: one Medium, one Low. Both fixed in `af6c3ea`.**
+
+- *Medium* -- this task returned right after the first measure sort, silently discarding
+  every other explicit sort on the same axis, against the compound multi-key sort the
+  `MaxSorts` contract and `AnalysisValidator` both allow. Not reachable from the shipped UI,
+  which authors one sort per axis, but reachable by a direct API caller or a hand-authored
+  saved analysis. Fixed: every explicit sort now contributes in caller order, with
+  duplicate keys dropped. Three regression tests added.
+- *Low* -- the class-level doc comment still described the pre-task flat single-key design.
+  Rewritten to describe the per-level keys, the same-axis removal, the blank guard and the
+  structural flag placement.
+
+Verified as correct with no findings: Rows/Columns symmetry, Top/Bottom N set selection,
+ordering finality before every truncation path, blank/zero/negative/tie handling, ragged
+and blank levels, Grand Total and subtotal placement, no regression to default and label
+sorts, bounded cost growth, consumer consistency across grid/Compact/Tabular/CSV/XLSX, and
+test quality -- including that the four updated pre-existing assertions were a legitimate
+contract change rather than a weakened check.
+
+Open follow-ups recorded, none blocking: load-test the 12-field x 100,000-member ceiling
+before treating this as production-validated; add a real-SSAS integration test for the
+same-axis overlapping-filter re-application to match the existing other-axis coverage.
