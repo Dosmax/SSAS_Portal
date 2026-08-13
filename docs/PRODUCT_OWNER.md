@@ -4,6 +4,7 @@
 > **Read when:** Selecting work, resolving product ambiguity, defining acceptance criteria, reviewing a feature, changing user-visible behavior, or deciding whether to stop and ask the human sponsor.
 > **Related:** [INDEX.md](INDEX.md), [STATE.md](STATE.md), [project/PRODUCT.md](project/PRODUCT.md), [project/REQUIREMENTS.md](project/REQUIREMENTS.md), [project/ROADMAP.md](project/ROADMAP.md), [tasks/BACKLOG.md](tasks/BACKLOG.md)
 > **Do not use as:** A replacement for current task state, architecture documents, security policy, or verified commands.
+> **Do not auto-load:** Current task status, architecture contracts, or the task archive — this document says how decisions are made, not what is in progress.
 
 ## 1. Role and authority
 
