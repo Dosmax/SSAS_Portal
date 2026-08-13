@@ -24,11 +24,6 @@ export interface ExplorerLeaf {
   // Set for level leaves only: which hierarchy this level belongs to (tree caption/
   // grouping). Undefined for column/measure leaves.
   readonly hierarchyName?: string
-  // Set for level leaves only: the underlying column's OWN objectId
-  // (columnObjectId(tableName, columnName)), used to browse this level's member values via
-  // the existing, unchanged column member-search path (POST /members/search) -- never a
-  // level::... ID, since ColumnAuthorization/MembersController have no concept of levels.
-  readonly memberSearchObjectId?: string
 }
 
 export interface ExplorerHierarchyNode {
@@ -131,7 +126,6 @@ export function buildExplorerIndex(metadata: ModelMetadata): ExplorerIndex {
           dataType: level.dataType,
           physicalKey: physicalKeyFor(table.name, level.columnName),
           hierarchyName: hierarchy.name,
-          memberSearchObjectId: columnObjectId(table.name, level.columnName),
         }
         leaves.set(objectId, leaf)
         levels.push(leaf)

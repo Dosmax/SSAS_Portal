@@ -631,7 +631,7 @@ describe("ModelExplorer column member browsing", () => {
     expect(screen.queryByRole("treeitem", { name: /^Toronto/ })).not.toBeInTheDocument()
 
     await waitFor(() =>
-      expect(mockedSearchMembers).toHaveBeenLastCalledWith("model-1", "column::Date::CalendarYear", undefined, 50),
+      expect(mockedSearchMembers).toHaveBeenLastCalledWith("model-1", "level::Date::Calendar::Year", undefined, 50),
     )
     resolveYear({ dataType: "string", members: [{ key: "2020", caption: "2020" }], hasMore: false })
     expect(await screen.findByRole("treeitem", { name: /^2020/ })).toBeInTheDocument()
@@ -725,7 +725,7 @@ describe("ModelExplorer hierarchy and level browsing", () => {
     expect(onInsert).toHaveBeenCalledWith("rows", "level::Date::Calendar::Year")
   })
 
-  it("expanding a level's member browsing fetches values via the underlying column's object ID, not the level's own ID", async () => {
+  it("expanding a level's member browsing fetches values by the level's OWN object ID (TASK-0023)", async () => {
     const user = userEvent.setup()
     const index = buildExplorerIndex(metadataWithHierarchy())
     render(
@@ -746,11 +746,13 @@ describe("ModelExplorer hierarchy and level browsing", () => {
     await user.click(screen.getByRole("treeitem", { name: /Calendar, hierarchy/ }))
     await user.click(screen.getByRole("button", { name: /Expand Year values/ }))
 
-    expect(mockedSearchMembers).toHaveBeenCalledWith("model-1", "column::Date::CalendarYear", undefined, 50)
+    // The physical column name never leaves the server since TASK-0023: the browser asks
+    // for the level, and ColumnAuthorization resolves it to the underlying column there.
+    expect(mockedSearchMembers).toHaveBeenCalledWith("model-1", "level::Date::Calendar::Year", undefined, 50)
     expect(await screen.findByRole("treeitem", { name: /^Seattle/ })).toBeInTheDocument()
   })
 
-  it("selecting a level's member calls onInsertMember with the underlying column's object ID", async () => {
+  it("selecting a level's member calls onInsertMember with the level's own object ID", async () => {
     const user = userEvent.setup()
     const onInsertMember = vi.fn()
     const index = buildExplorerIndex(metadataWithHierarchy())
@@ -775,8 +777,10 @@ describe("ModelExplorer hierarchy and level browsing", () => {
     const seattle = await screen.findByRole("treeitem", { name: /^Seattle/ })
     await user.dblClick(seattle)
 
+    // A level filters as a level. AnalysisValidator already authorizes that identifier, so
+    // the filter no longer has to be re-keyed to a physical column the browser guessed.
     expect(onInsertMember).toHaveBeenCalledWith(
-      "column::Date::CalendarYear",
+      "level::Date::Calendar::Year",
       { key: "Seattle", caption: "Seattle" },
       "string",
     )

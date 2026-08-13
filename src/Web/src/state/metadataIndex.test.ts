@@ -160,11 +160,15 @@ describe("buildExplorerIndex hierarchies", () => {
     expect(index.describe(fiscalYearLevelId)).toMatchObject({ kind: "level", caption: "Year", hierarchyName: "Fiscal" })
   })
 
-  it("resolves a level's underlying-column member-search object ID, never a level:: ID", () => {
+  it("carries no physical member-search target on a level leaf (TASK-0023)", () => {
+    // The browser used to browse a level's members by its underlying COLUMN's object ID,
+    // which meant it had to know that column's name. The server resolves the level itself
+    // now, so nothing here may carry a second, physical identifier.
     const index = buildExplorerIndex(sampleMetadata())
-    const calendarYearLevelId = levelObjectId("Date", "Calendar", "Year")
+    const leaf = index.describe(levelObjectId("Date", "Calendar", "Year"))
 
-    expect(index.describe(calendarYearLevelId)?.memberSearchObjectId).toBe(columnObjectId("Date", "CalendarYear"))
+    expect(leaf).toBeDefined()
+    expect(Object.keys(leaf!)).not.toContain("memberSearchObjectId")
   })
 
   it("sets a shared physicalKey for a level and its underlying column, but distinct physicalKeys for Calendar Year vs Fiscal Year", () => {

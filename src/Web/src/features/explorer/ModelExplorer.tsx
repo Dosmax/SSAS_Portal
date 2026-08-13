@@ -66,11 +66,11 @@ const EMPTY_SELECTION: ExplorerSelection = { family: "object", keys: new Set(), 
 
 // A column leaf OR a level leaf (TASK-0017) pushes the "member-*" row kinds below, and
 // only when it is the single currently-expanded leaf (ModelExplorer.expandedMember) -- see
-// the module doc comment and docs/ux/INTERACTIONS.md "Model Explorer". A level leaf's
-// member browsing is driven by its UNDERLYING COLUMN's own object ID
-// (leaf.memberSearchObjectId), reusing the exact same POST /members/search path a column
-// leaf uses -- ColumnAuthorization/MembersController have no concept of levels. Each
-// variant renders at the same ROW_HEIGHT as every other row so useWindowedList's
+// the module doc comment and docs/ux/INTERACTIONS.md "Model Explorer". Both kinds browse
+// members by their OWN object ID through the same POST /members/search path: since
+// TASK-0023 the server resolves a level to its underlying column itself, so the browser
+// never handles the physical column name. Each variant renders at the same ROW_HEIGHT as
+// every other row so useWindowedList's
 // uniform-row-height virtualization stays correct. The member-search <input> row is
 // deliberately NOT one of these kinds: a real <input> commonly renders taller than
 // ROW_HEIGHT (browser UA padding/border), so it is rendered as static JSX right after the
@@ -209,18 +209,15 @@ export function ModelExplorer(props: ModelExplorerProps) {
   // Single expanded-member-browsing target: deliberately not a Set. useMemberSearch is
   // built for exactly one live target at a time (mirroring MemberPicker.tsx's one hook
   // instance per open dialog); expanding leaf B collapses leaf A. See module doc comment
-  // and docs/ux/INTERACTIONS.md "Model Explorer". `leafObjectId` is the row that's
-  // visually expanded (a column's own ID, or a level's own ID); `searchObjectId` is what
-  // actually drives useMemberSearch -- the SAME value for a column leaf, but the
-  // UNDERLYING COLUMN's own ID for a level leaf (TASK-0017), so two different leaves can
-  // legitimately share one searchObjectId without becoming ambiguous about which leaf is
-  // expanded.
-  const [expandedMember, setExpandedMember] = useState<{ leafObjectId: string; searchObjectId: string } | null>(null)
+  // and docs/ux/INTERACTIONS.md "Model Explorer". One object ID is enough since TASK-0023:
+  // the expanded leaf and the search target are the same thing for a level as they always
+  // were for a column.
+  const [expandedMember, setExpandedMember] = useState<string | null>(null)
   const [memberSearchText, setMemberSearchText] = useState("")
   const [selection, setSelection] = useState<ExplorerSelection>(EMPTY_SELECTION)
   const rowRefs = useRef<Record<string, HTMLElement | null>>({})
 
-  const memberSearch = useMemberSearch(index?.modelId ?? null, expandedMember?.searchObjectId ?? null)
+  const memberSearch = useMemberSearch(index?.modelId ?? null, expandedMember)
 
   // useMemberSearch resets its status/members via a passive effect that only commits one
   // render AFTER its target objectId changes (its reset runs in a useEffect, not
@@ -231,12 +228,12 @@ export function ModelExplorer(props: ModelExplorerProps) {
   // comparing against the previous render's target before overwriting it.
   // See docs/ux/INTERACTIONS.md "Model Explorer" and the member-browsing review fix log.
   const lastMemberDataSearchIdRef = useRef<string | null>(null)
-  const isMemberDataCurrent = lastMemberDataSearchIdRef.current === (expandedMember?.searchObjectId ?? null)
-  lastMemberDataSearchIdRef.current = expandedMember?.searchObjectId ?? null
+  const isMemberDataCurrent = lastMemberDataSearchIdRef.current === expandedMember
+  lastMemberDataSearchIdRef.current = expandedMember
 
   useEffect(() => {
     setMemberSearchText("")
-  }, [expandedMember?.leafObjectId])
+  }, [expandedMember])
 
   const filtered = useMemo(() => (index ? searchExplorerIndex(index, query) : null), [index, query])
 
@@ -252,13 +249,11 @@ export function ModelExplorer(props: ModelExplorerProps) {
     const capped = isMemberDataCurrent && memberSearch.capped
 
     const pushMemberRows = (leaf: ExplorerLeaf, ariaLevel: 3 | 4) => {
-      if (leaf.objectId !== expandedMember?.leafObjectId) return
-      // Member rows carry the SEARCH target's object ID (the underlying column's own ID
-      // for a level leaf, per TASK-0017 -- same value as leaf.objectId for a column leaf),
-      // since that is both what useMemberSearch actually queried and what a resulting
-      // ApplyFilter/onInsertMember should key its filter to -- never a level:: ID, which
-      // ColumnAuthorization/MembersController have no concept of.
-      const objectId = expandedMember.searchObjectId
+      if (leaf.objectId !== expandedMember) return
+      // Member rows carry the leaf's own object ID: it is both what useMemberSearch
+      // queried and what a resulting ApplyFilter/onInsertMember keys its filter to. A
+      // level therefore filters as a level, which is what the validator already authorizes.
+      const objectId = expandedMember
       if (status === "loading") {
         result.push({ kind: "member-status", objectId, text: "Loading values…", ariaLevel })
       } else if (status === "error") {
@@ -526,14 +521,10 @@ export function ModelExplorer(props: ModelExplorerProps) {
     })
   }
 
-  // Toggles member browsing for a column OR level leaf (TASK-0017). A level leaf's search
-  // target is its underlying column's own object ID (leaf.memberSearchObjectId), never the
-  // level's own ID -- ColumnAuthorization/MembersController have no concept of levels.
+  // Toggles member browsing for a column OR level leaf. Both search by their own object ID
+  // (TASK-0023); resolving a level to its underlying column happens server-side.
   const toggleMemberLeaf = (leaf: ExplorerLeaf) => {
-    const searchObjectId = leaf.kind === "level" ? (leaf.memberSearchObjectId ?? leaf.objectId) : leaf.objectId
-    setExpandedMember((current) =>
-      current?.leafObjectId === leaf.objectId ? null : { leafObjectId: leaf.objectId, searchObjectId },
-    )
+    setExpandedMember((current) => (current === leaf.objectId ? null : leaf.objectId))
   }
 
   const focusRow = (key: string) => rowRefs.current[key]?.focus()
@@ -591,7 +582,7 @@ export function ModelExplorer(props: ModelExplorerProps) {
     onInsertMember(objectId, member, memberSearch.dataType ?? "string")
   }
 
-  const isLeafMembersExpanded = (leaf: ExplorerLeaf) => expandedMember?.leafObjectId === leaf.objectId
+  const isLeafMembersExpanded = (leaf: ExplorerLeaf) => expandedMember === leaf.objectId
 
   // Shared member-search <input> row for both a column leaf (ariaLevel 3) and a level leaf
   // (ariaLevel 4) -- see the FlatRow doc comment for why this stays outside the windowed

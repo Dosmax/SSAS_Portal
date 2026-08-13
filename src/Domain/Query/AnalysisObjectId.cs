@@ -58,4 +58,40 @@ public static class AnalysisObjectId
 
         return false;
     }
+
+    /// <summary>
+    /// Parses the 4-segment level form, <c>level::Table::Hierarchy::Level</c>, composed
+    /// identically by <see cref="AnalysisValidator"/> and by the browser's
+    /// <c>levelObjectId</c>. The hierarchy segment is load-bearing, not cosmetic: one table
+    /// can hold two hierarchies with a same-named level resolving to different columns.
+    ///
+    /// Parsing only -- it authorizes nothing. A name containing the separator itself yields
+    /// the wrong segment count and is rejected here, same fail-closed property as
+    /// <see cref="TryParse"/>.
+    /// </summary>
+    public static bool TryParseLevel(string objectId, out string tableName, out string hierarchyName, out string levelName)
+    {
+        tableName = string.Empty;
+        hierarchyName = string.Empty;
+        levelName = string.Empty;
+
+        if (string.IsNullOrEmpty(objectId))
+        {
+            return false;
+        }
+
+        var parts = objectId.Split(Separator, StringSplitOptions.None);
+        if (parts.Length != 4 || !string.Equals(parts[0], "level", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        tableName = parts[1];
+        hierarchyName = parts[2];
+        levelName = parts[3];
+
+        return !string.IsNullOrEmpty(tableName)
+            && !string.IsNullOrEmpty(hierarchyName)
+            && !string.IsNullOrEmpty(levelName);
+    }
 }

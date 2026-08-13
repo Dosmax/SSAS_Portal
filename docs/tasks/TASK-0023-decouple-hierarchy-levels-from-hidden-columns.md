@@ -5,7 +5,7 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [BACKLOG.md](BACKLOG.md), [TASK-0021-model-defined-semantic-ordering.md](TASK-0021-model-defined-semantic-ordering.md), [TASK-0017-hierarchy-level-browsing-and-run-query.md](TASK-0017-hierarchy-level-browsing-and-run-query.md), [../architecture/SECURITY.md](../architecture/SECURITY.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Not started. Raised by TASK-0021 discovery.
+Status: Slice A implemented and verified against the real model. Slice B not started.
 Owner: Unassigned
 Risk: high (public contract, member-browsing authorization, saved-analysis compatibility)
 Classification: P1 -- pre-existing security/architecture debt, a prerequisite for removing
@@ -79,15 +79,38 @@ POST /members/search   { objectId: "level::Table::Hierarchy::Level" }
 The server resolves the level to its authorized underlying column internally -- the same
 resolution `AnalysisValidator` already performs for axis fields since TASK-0017.
 
-## Planned scope
+## Slice A -- done: the levels come back, and browse by their own identity
 
-- A level's visibility stops folding in its column's: `LevelMetadata.IsVisible` becomes
-  `!hierarchy.IsHidden` alone, so the 9 fiscal-period hierarchies reappear.
-- `/members/search` accepts `level::...`, authorized server-side as a level.
-- Level to underlying-column resolution server-side only.
-- `memberSearchObjectId` replaced by the level's own semantic ID.
+Shipped together, because either half alone leaves the product worse: restoring the levels
+without the authorization change would surface 19 levels whose member picker returns 400.
+
+- `LevelMetadata.IsVisible` is `!hierarchy.IsHidden` alone. OLS still removes a level, by a
+  different door: an OLS-restricted column never enters the caller's rowset, so the level's
+  resolution fails during the metadata read and it is excluded before visibility is decided.
+- `ColumnAuthorization` resolves `level::Table::Hierarchy::Level` server-side to the level's
+  own recorded column, without requiring that column to be visible. Authorization is carried
+  by the level, reachable only through a visible table and a visible hierarchy.
+- `AnalysisObjectId.TryParseLevel` parses the 4-segment form, fail-closed on any other shape.
+- The browser dropped `memberSearchObjectId` entirely: a level browses and filters by its own
+  ID, so the physical column name is no longer needed client-side for member browsing.
+
+Verified against `income-statements-cube` on 2026-08-13, through the running API:
+
+- 86 of 86 levels and 18 of 18 visible hierarchies now arrive visible, including all 9
+  `Fiscal Period` ones (previously 67 and 9).
+- `POST /members/search` with `level::Fiscal Period::All FYs::Period` returns members
+  (`P02-23`, ...); the same request naming the hidden column directly
+  (`column::Fiscal Period::Period`) is still refused with 400.
+
+A second defect fell out of the same change: a context filter on any hierarchy level opened
+a member picker that posted the level's ID and was rejected, so filtering by level never
+worked. It does now.
+
+## Slice B -- planned scope
+
 - `physicalKey` replaced by a safe opaque or semantic identity that still prevents the
-  Level-versus-Column duplicate.
+  Level-versus-Column duplicate. It is derived client-side from `level.columnName` today,
+  which is the last thing keeping that field on the wire.
 - Public DTO drops hidden columns and drops `level.columnName`.
 - Consumers to re-check: `metadataIndex`, `MemberPicker`, hierarchy insertion, the crosstab
   context menu, include/exclude filters.

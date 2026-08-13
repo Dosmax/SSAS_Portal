@@ -380,10 +380,18 @@ public sealed class AdomdSsasMetadataService : ISsasMetadataService
                     continue;
                 }
 
-                // The one deliberate exception to "never pre-combine visibility" in this
-                // codebase: TMSCHEMA_LEVELS has no IsHidden of its own to preserve
-                // separately (see LevelMetadata.IsVisible doc comment).
-                var isVisible = !hierarchy.IsHidden && resolved.Column.IsVisible;
+                // TASK-0023: the level follows its HIERARCHY's flag alone. It used to also
+                // fold in the resolved column's, which inverted the model author's intent --
+                // they hide a level's column precisely because the hierarchy is the intended
+                // way in, so honoring that flag here removed the level instead of protecting
+                // it. On the corporate income statements model that cost 19 of 86 levels and,
+                // with them, all 9 fiscal-period hierarchies.
+                //
+                // OLS is unaffected and still removes a level, through a different door: an
+                // OLS-restricted column never appears in this caller's TMSCHEMA_COLUMNS
+                // rowset, so the resolution above fails and the level is excluded before
+                // reaching here. Hidden and restricted stop being the same thing.
+                var isVisible = !hierarchy.IsHidden;
                 resolvedLevels.Add(new LevelMetadata(level.Name, isVisible, level.Ordinal, resolved.Column.Name, resolved.Column.DataType));
             }
 
