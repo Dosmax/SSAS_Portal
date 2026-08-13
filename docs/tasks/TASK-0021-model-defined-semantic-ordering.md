@@ -116,8 +116,52 @@ which rows `SUMMARIZECOLUMNS` returns (73 vs 53 rows). If the sort target ends u
 as an extension column, it must reuse the existing guard rather than inventing a second
 mechanism, and row-count parity must be proven before and after.
 
-## Status of the work
+## DAX shape: decided by measurement, not assumption
 
-Discovery is complete and recorded above. Implementation, tests, real-server verification,
-benchmarks, and the two independent reviews have NOT been done. Nothing in this task has
-been implemented; no code file has been modified for it.
+All three candidate shapes were run against the real engine on the same analysis
+(`Account OCG L1 / L2`, measure `Actual`, rollups on). The baseline -- the shape the
+compiler emits today -- returns 9 rows.
+
+| Shape | Rows | Cardinality gate |
+|---|---|---|
+| Baseline (no model sort) | 9 | reference |
+| **A** -- sort columns added to `ROLLUPADDISSUBTOTAL` | **17** | **FAILS** |
+| **B** -- `CALCULATE(MAX(sortTarget))` extension column | 9 | passes |
+| **B + blank guard** | 9 | passes |
+
+**Option A is rejected on evidence.** Adding the sort column to the grouping turns the
+helper into a new semantic level: 17 rows against 9, because each display member now
+splits by its sort key. That is exactly the outcome the task said to reject, and it would
+also surface the hidden column in the result and change the axis contract.
+
+**Option B is selected.** The key is projected as an extension column, not grouped by, so
+the row set is unchanged. The blank guard from TASK-0022 is applied for the same reason it
+exists there -- a non-blank auxiliary column can resurrect rows -- and row count stays 9
+with it in place.
+
+The ordering demonstrably changes to the model order rather than the alphabetical one:
+
+```
+baseline : ALL ACCOUNTS / AMORTIZED REVENUE, then CAPITAL AMORTIZATION   (alphabetical)
+option B : ALL ACCOUNTS / REVENUE (key 1), then EXPENDITURE (key 2)      (model order)
+```
+
+Two properties confirmed while measuring, both load-bearing:
+
+- For a DETAIL row the key is that member's own sort value, because display and sort
+  column are functionally dependent inside the row's group context.
+- For a ROLLUP row the key is the MAX across the rolled-up set, which is meaningless as an
+  ordering value -- and harmless, because `IsSubtotal DESC` already places rollups ahead of
+  their own branch before the key is ever consulted.
+
+**Option C was not needed:** Option B is already server-side, leaves the target hidden,
+keeps grid and exports on one pipeline, and preserves cardinality. Nothing smaller was
+available that also satisfied the gate.
+
+## Implementation status
+
+NOT STARTED. Discovery and the DAX-shape decision are complete and evidenced above. No
+source file has been modified for this task. Still outstanding: metadata service read,
+domain and public contracts, validator resolution, compiler emission, client type, the 51
+required tests, real-server verification, benchmarks, and the two mandatory independent
+reviews.
