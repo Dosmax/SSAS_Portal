@@ -112,3 +112,40 @@ export function visibleLevel(
   }
   return Math.min(deepest, fieldCount)
 }
+
+// Members whose own key sits strictly beneath `ancestor`'s own key: same leading values
+// prefix (up to the ancestor's own boundary), and a deeper boundary. Powers the context
+// menu's per-member "Expand/Collapse entire branch" and "Expand one level below" actions,
+// which act on ONE member's own subtree, unlike collapseKeysForLevel (a whole axis level)
+// or DrillDown/DrillUp (one member's own key only). Compares by VALUES, not by string
+// key-prefix, for the same reason isHiddenByCollapse does: a member's own encoded key can
+// legitimately be a value-content prefix of an unrelated sibling's key without actually
+// being its ancestor.
+export function branchDescendants(
+  members: readonly AxisMember[],
+  ancestor: AxisMember,
+): readonly AxisMember[] {
+  const ancestorBoundary = subtotalBoundary(ancestor)
+  if (ancestorBoundary === 0) return [] // The grand total has no "branch" of its own.
+  const ancestorPrefix = ancestor.values.slice(0, ancestorBoundary)
+  return members.filter((candidate) => {
+    const boundary = subtotalBoundary(candidate)
+    if (boundary <= ancestorBoundary) return false
+    for (let i = 0; i < ancestorBoundary; i += 1) {
+      if (candidate.values[i] !== ancestorPrefix[i]) return false
+    }
+    return true
+  })
+}
+
+// Direct children only: descendants whose own boundary is exactly one deeper than the
+// ancestor's. Powers "Expand one level below this member".
+export function directChildren(
+  members: readonly AxisMember[],
+  ancestor: AxisMember,
+): readonly AxisMember[] {
+  const ancestorBoundary = subtotalBoundary(ancestor)
+  return branchDescendants(members, ancestor).filter(
+    (candidate) => subtotalBoundary(candidate) === ancestorBoundary + 1,
+  )
+}

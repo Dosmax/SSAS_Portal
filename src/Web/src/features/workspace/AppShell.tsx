@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ApiError, createExport, createSavedAnalysis, downloadExport, getConnections, updateSavedAnalysis } from "../../api/client"
 import type { ConnectionProfile, MemberValue, SavedAnalysis } from "../../api/types"
-import type { AnalysisCommand, AxisName, DrillState, ObjectAuthorization, SortableAxis } from "../../state/analysisState"
+import type { AnalysisCommand, AnalysisDefinition, AxisName, DrillState, ObjectAuthorization, SortableAxis } from "../../state/analysisState"
 import { useAnalysisHistory } from "../../state/historyStore"
 import { useAnalysisQuery, type AnalysisQueryState } from "../../state/useAnalysisQuery"
 import { useLiveAnnouncer } from "../../state/liveAnnouncer"
@@ -794,6 +794,8 @@ export function AppShell() {
             hasModel={selectedId !== null}
             isQueryable={isQueryableDefinition(history.definition)}
             query={query}
+            definition={history.definition}
+            dispatchCommands={history.dispatchCommands}
             drill={history.definition.drill}
             onDrillDown={(axis, key) => history.dispatchCommand({ type: "DrillDown", axis, key })}
             onDrillUp={(axis, key) => history.dispatchCommand({ type: "DrillUp", axis, key })}
@@ -912,12 +914,17 @@ function CrosstabPanel(props: {
   readonly hasModel: boolean
   readonly isQueryable: boolean
   readonly query: AnalysisQueryState
+  // Canonical state + batched dispatch, forwarded straight through to CrosstabGrid for its
+  // own contextual grid menu (TASK-0019) -- CrosstabPanel itself has no menu logic of its
+  // own, it is purely a pass-through here.
+  readonly definition: AnalysisDefinition
+  readonly dispatchCommands: (commands: readonly AnalysisCommand[]) => void
   readonly drill: DrillState
   readonly onDrillDown: (axis: SortableAxis, key: string) => void
   readonly onDrillUp: (axis: SortableAxis, key: string) => void
   readonly onSetDrillLevel: (axis: SortableAxis, keys: readonly string[]) => void
 }) {
-  const { hasModel, isQueryable, query, drill, onDrillDown, onDrillUp, onSetDrillLevel } = props
+  const { hasModel, isQueryable, query, definition, dispatchCommands, drill, onDrillDown, onDrillUp, onSetDrillLevel } = props
   // Presentation only, so it lives here as transient UI state rather than in the canonical
   // AnalysisDefinition -- same reasoning as CrosstabGrid's column widths. Compact is the
   // default: a nested row axis reads as a tree, the way a pivot table's Compact Form does.
@@ -1040,6 +1047,8 @@ function CrosstabPanel(props: {
           rowLayout={rowLayout}
           onDrillDown={onDrillDown}
           onDrillUp={onDrillUp}
+          definition={definition}
+          dispatchCommands={dispatchCommands}
         />
       )}
     </div>

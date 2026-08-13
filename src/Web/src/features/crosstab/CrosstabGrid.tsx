@@ -28,9 +28,9 @@
 // SsasStudio.Domain.Query.AxisMember's doc comment); collapsing a subtotal at boundary N
 // hides every member whose own boundary is greater than N and whose first N values match.
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { AxisMember, CellValue, QueryResult } from "../../api/types"
-import type { DrillState, SortableAxis } from "../../state/analysisState"
+import type { AnalysisCommand, AnalysisDefinition, DrillState, SortableAxis } from "../../state/analysisState"
 import { useWindowedList } from "../explorer/useWindowedList"
 import {
   collapseKeyFor,
@@ -39,6 +39,8 @@ import {
   subtotalBoundary,
 } from "./drillLevels"
 import { buildCompactRows } from "./compactRows"
+import { ContextMenu } from "../common/ContextMenu"
+import { resolveContextMenu, type ClickTarget } from "./crosstabContextMenu"
 import "./crosstab.css"
 
 const ROW_HEIGHT = 32
@@ -154,9 +156,55 @@ export interface CrosstabGridProps {
   // field. Purely presentational: both render the same members, the same server totals,
   // and share the same drill state.
   readonly rowLayout?: RowLayout
+  // Canonical state + batched dispatch for the contextual grid menu (TASK-0019,
+  // features/crosstab/crosstabContextMenu.ts). Optional so existing callers/tests that
+  // never exercise the context menu keep compiling unchanged -- when either is absent, no
+  // context-menu trigger/handler is attached to any cell at all, exactly like before this
+  // task existed.
+  readonly definition?: AnalysisDefinition
+  readonly dispatchCommands?: (commands: readonly AnalysisCommand[]) => void
 }
 
 const EMPTY_DRILL: DrillState = { collapsedRowKeys: [], collapsedColumnKeys: [] }
+
+// Keyboard/touch path to the same menu a right-click opens (TASK-0019). Always present in
+// the DOM and the tab order -- revealed visually on hover/focus via crosstab.css, never
+// display:none -- so a keyboard user tabbing through headers/cells reaches it, and a touch
+// user has a real tap target (neither can trigger a native browser contextmenu event).
+// Shift+F10 and the ContextMenu key are handled here, on the trigger itself, rather than on
+// the whole cell: the grid deliberately adds no cell-level arrow-key navigation (see this
+// task's own "Design decisions" #9), so the trigger button is the one new keyboard stop
+// per eligible cell/header, not two.
+function ContextMenuTrigger(props: {
+  readonly label: string
+  readonly onOpen: (invoker: HTMLElement, position: { x: number; y: number }) => void
+}) {
+  const { label, onOpen } = props
+  return (
+    <button
+      type="button"
+      className="crosstab-grid__context-trigger"
+      aria-label={label}
+      aria-haspopup="menu"
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        const rect = event.currentTarget.getBoundingClientRect()
+        onOpen(event.currentTarget, { x: rect.left, y: rect.bottom })
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+          event.preventDefault()
+          event.stopPropagation()
+          const rect = event.currentTarget.getBoundingClientRect()
+          onOpen(event.currentTarget, { x: rect.left, y: rect.bottom })
+        }
+      }}
+    >
+      <span aria-hidden="true">&#8942;</span>
+    </button>
+  )
+}
 
 // A rolled-up field always shows the "Total"/"Grand Total" placeholder label. A field that
 // is NOT rolled up shows its own display value verbatim, even when that value is a
@@ -195,7 +243,7 @@ function compactColumnHeading(rowFields: QueryResult["rowFields"]): string {
 }
 
 export function CrosstabGrid(props: CrosstabGridProps) {
-  const { result, onDrillDown, onDrillUp } = props
+  const { result, onDrillDown, onDrillUp, definition, dispatchCommands } = props
   const drill = props.drill ?? EMPTY_DRILL
   const rowFieldCount = Math.max(1, result.rowFields.length)
   const measureCount = Math.max(1, result.measures.length)
@@ -306,6 +354,44 @@ export function CrosstabGrid(props: CrosstabGridProps) {
     else onDrillDown?.("columns", key)
   }
 
+  // Contextual grid menu (TASK-0019). menuState is the single source of truth for "is the
+  // menu open" -- ContextMenu is only ever mounted while it is non-null, so its own
+  // outside-click/scroll listeners are added/removed exactly once per open/close, never
+  // once per cell. Native right-click is untouched everywhere OUTSIDE an eligible
+  // cell/header, since these handlers are only ever attached to those specific elements,
+  // never to the viewport as a whole.
+  const [menuState, setMenuState] = useState<{ readonly target: ClickTarget; readonly position: { readonly x: number; readonly y: number } } | null>(null)
+  const menuInvokerRef = useRef<HTMLElement | null>(null)
+  const contextMenuEnabled = Boolean(definition && dispatchCommands)
+
+  // A re-run (Auto-run or manual) must never leave a menu open over rows/columns that no
+  // longer exist.
+  useEffect(() => {
+    setMenuState(null)
+  }, [result.stateRevision])
+
+  const openMenuAt = (target: ClickTarget, invoker: HTMLElement, position: { x: number; y: number }) => {
+    if (!contextMenuEnabled) return
+    menuInvokerRef.current = invoker
+    setMenuState({ target, position })
+  }
+
+  const handleCellContextMenu = (event: React.MouseEvent<HTMLElement>, target: ClickTarget) => {
+    if (!contextMenuEnabled) return
+    event.preventDefault()
+    openMenuAt(target, event.currentTarget, { x: event.clientX, y: event.clientY })
+  }
+
+  const menuSections = menuState && definition ? resolveContextMenu(menuState.target, { definition, result, drill, rowLayout: props.rowLayout ?? "compact" }) : []
+
+  const runAction = (action: { readonly commands?: readonly AnalysisCommand[]; readonly copy?: () => void }) => {
+    if (action.copy) {
+      action.copy()
+      return
+    }
+    if (action.commands && dispatchCommands) dispatchCommands(action.commands)
+  }
+
   return (
     <div
       ref={containerRef}
@@ -335,52 +421,71 @@ export function CrosstabGrid(props: CrosstabGridProps) {
           )}
         </colgroup>
         <thead>
-          {result.columnFields.map((field, fieldIndex) => (
-            <tr key={field.objectId} style={{ height: ROW_HEIGHT }}>
-              <th
-                scope="col"
-                colSpan={rowHeaderColumnCount}
-                className="crosstab-grid__corner"
-                style={{ top: fieldIndex * ROW_HEIGHT, left: 0, width: totalRowHeaderWidth }}
-                aria-hidden={fieldIndex !== 0}
-              >
-                {fieldIndex === 0 ? field.caption : ""}
-              </th>
-              {displayColumns.map((member, columnIndex) => {
-                const boundary = subtotalBoundary(member)
-                const showToggle = hasRealColumns && member.isSubtotal && !member.isGrandTotal && fieldIndex === boundary - 1
-                const key = collapseKeyFor(member)
-                const collapsed = collapsedColumnKeys.has(key)
-                return (
-                  <th
-                    key={columnIndex}
-                    scope="colgroup"
-                    colSpan={measureCount}
-                    className={cellClassNames("crosstab-grid__column-header", member.isSubtotal, member.isGrandTotal)}
-                    style={{ top: fieldIndex * ROW_HEIGHT }}
-                  >
-                    {showToggle && (
-                      <button
-                        type="button"
-                        className="crosstab-grid__drill-toggle"
-                        aria-label={(collapsed ? "Expand " : "Collapse ") + rowHeaderLabel(member, fieldIndex)}
-                        onClick={() => handleToggleColumn(member)}
-                      >
-                        <span aria-hidden="true">{collapsed ? "+" : "-"}</span>
-                      </button>
-                    )}
-                    {rowHeaderLabel(member, fieldIndex)}
-                  </th>
-                )
-              })}
-            </tr>
-          ))}
+          {result.columnFields.map((field, fieldIndex) => {
+            const columnFieldTarget: ClickTarget = { kind: "fieldHeader", axis: "columns", fieldIndex }
+            return (
+              <tr key={field.objectId} style={{ height: ROW_HEIGHT }}>
+                <th
+                  scope="col"
+                  colSpan={rowHeaderColumnCount}
+                  className="crosstab-grid__corner"
+                  style={{ top: fieldIndex * ROW_HEIGHT, left: 0, width: totalRowHeaderWidth }}
+                  aria-label={field.caption}
+                  onContextMenu={(event) => handleCellContextMenu(event, columnFieldTarget)}
+                >
+                  {fieldIndex === 0 ? field.caption : ""}
+                  {contextMenuEnabled && (
+                    <ContextMenuTrigger
+                      label={"More actions for " + field.caption}
+                      onOpen={(invoker, position) => openMenuAt(columnFieldTarget, invoker, position)}
+                    />
+                  )}
+                </th>
+                {displayColumns.map((member, columnIndex) => {
+                  const boundary = subtotalBoundary(member)
+                  const showToggle = hasRealColumns && member.isSubtotal && !member.isGrandTotal && fieldIndex === boundary - 1
+                  const key = collapseKeyFor(member)
+                  const collapsed = collapsedColumnKeys.has(key)
+                  const columnMemberTarget: ClickTarget = { kind: "member", axis: "columns", member, fieldIndex }
+                  return (
+                    <th
+                      key={columnIndex}
+                      scope="colgroup"
+                      colSpan={measureCount}
+                      className={cellClassNames("crosstab-grid__column-header", member.isSubtotal, member.isGrandTotal)}
+                      style={{ top: fieldIndex * ROW_HEIGHT }}
+                      onContextMenu={hasRealColumns ? (event) => handleCellContextMenu(event, columnMemberTarget) : undefined}
+                    >
+                      {showToggle && (
+                        <button
+                          type="button"
+                          className="crosstab-grid__drill-toggle"
+                          aria-label={(collapsed ? "Expand " : "Collapse ") + rowHeaderLabel(member, fieldIndex)}
+                          onClick={() => handleToggleColumn(member)}
+                        >
+                          <span aria-hidden="true">{collapsed ? "+" : "-"}</span>
+                        </button>
+                      )}
+                      {rowHeaderLabel(member, fieldIndex)}
+                      {contextMenuEnabled && hasRealColumns && (
+                        <ContextMenuTrigger
+                          label={"More actions for " + rowHeaderLabel(member, fieldIndex)}
+                          onOpen={(invoker, position) => openMenuAt(columnMemberTarget, invoker, position)}
+                        />
+                      )}
+                    </th>
+                  )
+                })}
+              </tr>
+            )
+          })}
           <tr style={{ height: ROW_HEIGHT }}>
             {Array.from({ length: rowHeaderColumnCount }).map((_, fieldIndex) => {
               const label = compactRows
                 ? compactColumnHeading(result.rowFields)
                 : (result.rowFields[fieldIndex]?.caption ?? "Total")
               const width = rowHeaderWidthFor(fieldIndex)
+              const rowFieldTarget: ClickTarget = { kind: "fieldHeader", axis: "rows", fieldIndex: compactRows ? null : fieldIndex }
               return (
                 <th
                   key={fieldIndex}
@@ -395,9 +500,16 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                   }}
                   title={label}
                   aria-label={label}
+                  onContextMenu={(event) => handleCellContextMenu(event, rowFieldTarget)}
                 >
                   {label}
                   <ColumnResizeHandle currentWidth={width} onResize={(next) => setRowHeaderWidth(fieldIndex, next)} label={label} />
+                  {contextMenuEnabled && (
+                    <ContextMenuTrigger
+                      label={"More actions for " + label}
+                      onOpen={(invoker, position) => openMenuAt(rowFieldTarget, invoker, position)}
+                    />
+                  )}
                 </th>
               )
             })}
@@ -405,6 +517,8 @@ export function CrosstabGrid(props: CrosstabGridProps) {
               measuresForHeader.map((measure, measureIndex) => {
                 const widthKey = columnIndex + "-" + measureIndex
                 const width = columnWidths[widthKey] ?? MEASURE_COLUMN_DEFAULT_WIDTH
+                const realMeasure = result.measures[measureIndex]
+                const measureHeaderTarget: ClickTarget | null = realMeasure ? { kind: "measureHeader", measure: realMeasure } : null
                 return (
                   <th
                     key={columnIndex + "-" + measure.objectId}
@@ -412,9 +526,16 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                     className="crosstab-grid__measure-header"
                     style={{ top: result.columnFields.length * ROW_HEIGHT, width, minWidth: width, maxWidth: width }}
                     aria-label={measure.caption}
+                    onContextMenu={measureHeaderTarget ? (event) => handleCellContextMenu(event, measureHeaderTarget) : undefined}
                   >
                     {measure.caption}
                     <ColumnResizeHandle currentWidth={width} onResize={(next) => setColumnWidth(widthKey, next)} label={measure.caption} />
+                    {contextMenuEnabled && measureHeaderTarget && (
+                      <ContextMenuTrigger
+                        label={"More actions for " + measure.caption}
+                        onOpen={(invoker, position) => openMenuAt(measureHeaderTarget, invoker, position)}
+                      />
+                    )}
                   </th>
                 )
               }),
@@ -451,6 +572,7 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                       // does not implement the treegrid keyboard model, and claiming the
                       // role without it would promise navigation that does not exist.
                       const accessibleName = `${label}, level ${treeRow.depth + 1}`
+                      const compactMemberTarget: ClickTarget = { kind: "member", axis: "rows", member: rowMember, fieldIndex: null }
                       return (
                         <th
                           scope="row"
@@ -466,6 +588,7 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                           }}
                           title={label}
                           aria-label={accessibleName}
+                          onContextMenu={(event) => handleCellContextMenu(event, compactMemberTarget)}
                         >
                           {showToggle && (
                             <button
@@ -479,6 +602,12 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                             </button>
                           )}
                           <span className="crosstab-grid__tree-caption">{label}</span>
+                          {contextMenuEnabled && (
+                            <ContextMenuTrigger
+                              label={"More actions for " + label}
+                              onOpen={(invoker, position) => openMenuAt(compactMemberTarget, invoker, position)}
+                            />
+                          )}
                         </th>
                       )
                     })()
@@ -488,6 +617,7 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                       const key = collapseKeyFor(rowMember)
                       const collapsed = collapsedRowKeys.has(key)
                       const fieldWidth = rowHeaderWidthFor(fieldIndex)
+                      const tabularMemberTarget: ClickTarget = { kind: "member", axis: "rows", member: rowMember, fieldIndex }
                       return (
                         <th
                           key={fieldIndex}
@@ -501,6 +631,7 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                             maxWidth: fieldWidth,
                           }}
                           title={rowHeaderLabel(rowMember, fieldIndex)}
+                          onContextMenu={(event) => handleCellContextMenu(event, tabularMemberTarget)}
                         >
                           {showToggle && (
                             <button
@@ -514,6 +645,12 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                             </button>
                           )}
                           {rowHeaderLabel(rowMember, fieldIndex)}
+                          {contextMenuEnabled && (
+                            <ContextMenuTrigger
+                              label={"More actions for " + rowHeaderLabel(rowMember, fieldIndex)}
+                              onOpen={(invoker, position) => openMenuAt(tabularMemberTarget, invoker, position)}
+                            />
+                          )}
                         </th>
                       )
                     })}
@@ -529,14 +666,25 @@ export function CrosstabGrid(props: CrosstabGridProps) {
                   const isGrandTotal = rowMember.isGrandTotal || columnMember.isGrandTotal
                   return columnCells.map((cell, measureIndex) => {
                     const width = columnWidths[columnPosition + "-" + measureIndex]
+                    const realMeasure = result.measures[measureIndex]
+                    const measureCellTarget: ClickTarget | null = realMeasure
+                      ? { kind: "measureCell", rowMember, columnMember, measure: realMeasure, cell }
+                      : null
                     return (
                       <td
                         key={originalColumnIndex + "-" + measureIndex}
                         className={cellDataClassNames(cell, result.measures[measureIndex]?.dataType, isSubtotal, isGrandTotal)}
                         title={String(cell.raw ?? "")}
                         style={width !== undefined ? { width, minWidth: width, maxWidth: width } : undefined}
+                        onContextMenu={measureCellTarget ? (event) => handleCellContextMenu(event, measureCellTarget) : undefined}
                       >
                         {cell.isBlank ? "" : cell.display}
+                        {contextMenuEnabled && measureCellTarget && (
+                          <ContextMenuTrigger
+                            label={"More actions for this " + realMeasure!.caption + " value"}
+                            onOpen={(invoker, position) => openMenuAt(measureCellTarget, invoker, position)}
+                          />
+                        )}
                       </td>
                     )
                   })
@@ -551,8 +699,44 @@ export function CrosstabGrid(props: CrosstabGridProps) {
           )}
         </tbody>
       </table>
+      {menuState && menuSections.length > 0 && (
+        <ContextMenu
+          label={menuLabelFor(menuState.target)}
+          position={menuState.position}
+          invokerRef={menuInvokerRef}
+          onClose={() => setMenuState(null)}
+          sections={menuSections.map((section) => ({
+            key: section.key,
+            items: section.actions.map((action) => ({
+              key: action.key,
+              label: action.label,
+              disabled: action.disabled,
+              onSelect: () => runAction(action),
+            })),
+          }))}
+        />
+      )}
     </div>
   )
+}
+
+// Accessible name for the whole open context menu -- read from the target itself so it
+// never needs the caller own describe()/caption lookups this component otherwise has no
+// access to.
+function menuLabelFor(target: ClickTarget): string {
+  switch (target.kind) {
+    case "member": {
+      const boundary = subtotalBoundary(target.member)
+      const caption = boundary === 0 ? (target.member.isGrandTotal ? "Grand Total" : "Total") : (target.member.displayValues[boundary - 1] ?? "")
+      return "Actions for " + (caption || "(Blank)")
+    }
+    case "fieldHeader":
+      return "Actions for field header"
+    case "measureCell":
+      return "Actions for " + target.measure.caption + " value"
+    case "measureHeader":
+      return "Actions for " + target.measure.caption
+  }
 }
 
 function emptyMember(): AxisMember {

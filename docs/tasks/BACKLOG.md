@@ -43,6 +43,19 @@
 
 ## Open
 
+- **TASK-0020 — Investigate and remediate the `nanoid` advisory before production.**
+  `cd src/Web && npm audit` reports 1 high-severity finding: "nanoid: custom generators can
+  loop indefinitely when size is zero". `nanoid` is a **transitive development dependency**,
+  pulled in through Vite's own toolchain -- it is not a direct dependency, and it does not
+  ship in the built bundle.
+  Pre-existing and NOT introduced by TASK-0019: `package.json` and `package-lock.json` were
+  not touched by that task, which deliberately changed no dependency. Recorded here rather
+  than fixed in place, because a dependency bump is its own change with its own validation
+  (lockfile update, build, full frontend suite) and does not belong inside a feature commit.
+  Scope: confirm the advisory's real exposure for a dev-only transitive package, then either
+  upgrade the dependency chain that pulls it in, or record an accepted-risk decision with
+  the reasoning. Must be closed (either way) before a production deployment.
+
 - **TASK-0018 — Define the default row/column axis ordering when no explicit sort is
   active.** `SUMMARIZECOLUMNS` + `ROLLUPADDISSUBTOTAL` is compiled without an `ORDER BY`
   unless the user asked for a sort, and DAX guarantees no order in that case. Measured

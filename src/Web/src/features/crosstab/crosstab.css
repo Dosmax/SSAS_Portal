@@ -243,3 +243,90 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Contextual grid menu (TASK-0019). The three-dot trigger is the keyboard/touch path to
+   the same menu a right-click opens on the cell/header itself -- always in the DOM and tab
+   order (never display:none), just visually quiet until hover/focus so a dense grid does
+   not read as covered in buttons at rest. */
+.crosstab-grid__context-trigger {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  border: none;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--muted, #666666);
+  width: 16px;
+  height: 16px;
+  line-height: 1;
+  font-size: 12px;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.crosstab-grid th,
+.crosstab-grid td {
+  position: relative;
+}
+
+.crosstab-grid th:hover > .crosstab-grid__context-trigger,
+.crosstab-grid td:hover > .crosstab-grid__context-trigger,
+.crosstab-grid__context-trigger:hover,
+.crosstab-grid__context-trigger:focus-visible {
+  opacity: 1;
+  background: var(--panel-bg, #f7f8fa);
+}
+
+.crosstab-grid__context-trigger:focus-visible {
+  outline: 2px solid var(--primary, #2563eb);
+  outline-offset: 1px;
+}
+
+/* The reusable ContextMenu (features/common/ContextMenu.tsx) -- same surface/elevation
+   tokens as ActionMenu's own list (AppShell.css ".action-menu__list") so a pointer-
+   positioned menu and an anchor-positioned one still read as the same design language. */
+.context-menu {
+  position: fixed;
+  z-index: 20;
+  background: var(--bg, #ffffff);
+  border: 1px solid var(--border, #d1d5db);
+  border-radius: var(--radius-sm, 6px);
+  padding: 4px;
+  margin: 0;
+  list-style: none;
+  min-width: 220px;
+  max-height: 70vh;
+  overflow-y: auto;
+  box-shadow: var(--shadow-lg, 0 10px 25px rgba(15, 23, 42, 0.15));
+}
+
+.context-menu button[role="menuitem"] {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--text, #222222);
+  font-size: var(--fs-caption, 12px);
+  cursor: pointer;
+}
+
+.context-menu button[role="menuitem"]:hover:not(:disabled),
+.context-menu button[role="menuitem"]:focus-visible {
+  background: var(--panel-bg, #f7f8fa);
+}
+
+.context-menu button[role="menuitem"]:disabled {
+  color: var(--muted-light, #8a97a6);
+  cursor: default;
+}
+
+.context-menu__separator {
+  display: block;
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border, #dde3e9);
+}

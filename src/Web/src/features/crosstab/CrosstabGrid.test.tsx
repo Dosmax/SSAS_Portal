@@ -1,8 +1,11 @@
-import { act, fireEvent, render, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { axe } from "jest-axe"
 import { describe, expect, it, vi } from "vitest"
 import { CrosstabGrid } from "./CrosstabGrid"
 import type { AxisMember, CellValue, QueryResult } from "../../api/types"
+import { createEmptyDefinition, type AnalysisCommand, type AnalysisDefinition } from "../../state/analysisState"
+import { joinValuePrefix } from "./drillLevels"
+import { useAnalysisHistory } from "../../state/historyStore"
 
 // Default rolledUpFields mirrors the old null-inference behavior (a null entry is a
 // rollup) so existing fixtures below -- which only ever use null to mean "rolled up" --
@@ -731,5 +734,469 @@ describe("CrosstabGrid redundant ragged leaf", () => {
     expect(screen.getAllByRole("rowheader", { name: /^1509000/ }).length).toBeGreaterThanOrEqual(2)
     const bodyRows = document.querySelectorAll("tbody tr")
     expect(bodyRows).toHaveLength(AXIS.length)
+  })
+})
+
+// Integration coverage for the contextual grid menu (TASK-0019). The 32 unit tests in
+// crosstabContextMenu.test.ts / ContextMenu.test.tsx already pin action RESOLUTION and menu
+// BEHAVIOR in isolation; these prove the WIRING between them -- a real DOM event on a real
+// cell resolving the right target, rendering the right menu, and dispatching the right
+// canonical command.
+describe("CrosstabGrid contextual menu wiring", () => {
+  const ROW_FIELDS = [
+    { objectId: "level::Account::IS::L1", caption: "Account IS L1", dataType: "string" },
+    { objectId: "level::Account::IS::Account", caption: "Account IS", dataType: "string" },
+  ]
+
+  // Grand total, a named parent with one named leaf, and a REAL blank member (non-rollup
+  // null at its own level, its own data) -- the three cases whose menus must differ.
+  const ROW_AXIS: AxisMember[] = [
+    member([null, null], { isSubtotal: true, isGrandTotal: true }),
+    member(["COMPENSATION", null], { isSubtotal: true }),
+    member(["COMPENSATION", "SALARIES"]),
+    {
+      values: [null, null],
+      displayValues: [null, null],
+      isSubtotal: false,
+      isGrandTotal: false,
+      rolledUpFields: [false, false],
+    },
+  ]
+
+  function menuResult(overrides?: Partial<QueryResult>): QueryResult {
+    return baseResult({
+      rowFields: ROW_FIELDS,
+      columnFields: [],
+      columnAxis: [],
+      measures: [{ objectId: "measure::MG::Actual", caption: "Actual", dataType: "double", formatString: null }],
+      rowAxis: ROW_AXIS,
+      cells: ROW_AXIS.map((_, i) => [[cell(i * 10, `${i * 10}`)]]),
+      ...overrides,
+    })
+  }
+
+  function definitionWith(): AnalysisDefinition {
+    const empty = createEmptyDefinition("model-1")
+    return {
+      ...empty,
+      rows: ROW_FIELDS.map((f) => ({ objectId: f.objectId, insertion: "without-details" as const })),
+      measures: [{ objectId: "measure::MG::Actual", insertion: "without-details" as const }],
+    }
+  }
+
+  function renderGrid(props?: Partial<React.ComponentProps<typeof CrosstabGrid>>) {
+    const dispatchCommands = vi.fn()
+    render(
+      <CrosstabGrid
+        result={menuResult()}
+        definition={definitionWith()}
+        dispatchCommands={dispatchCommands}
+        drill={{ collapsedRowKeys: [], collapsedColumnKeys: [] }}
+        {...props}
+      />,
+    )
+    return { dispatchCommands }
+  }
+
+  const rowHeaderFor = (name: RegExp) => screen.getByRole("rowheader", { name })
+  const openOn = (element: HTMLElement) => fireEvent.contextMenu(element, { clientX: 40, clientY: 40 })
+
+  // 1. Nothing outside an eligible cell is intercepted: the grid attaches contextmenu
+  // handlers to specific cells/headers only, never to a container.
+  it("does not intercept contextmenu outside an eligible cell", () => {
+    renderGrid()
+    const viewport = document.querySelector(".crosstab-grid__viewport") as HTMLElement
+
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true })
+    viewport.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument()
+  })
+
+  it("attaches no menu affordance at all when the caller passes no canonical state", () => {
+    render(<CrosstabGrid result={menuResult()} />)
+    expect(screen.queryByRole("button", { name: /More actions for/ })).not.toBeInTheDocument()
+
+    const header = rowHeaderFor(/COMPENSATION/)
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true })
+    header.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
+  })
+
+  // 2/3. The resolved target drives which menu appears.
+  it("opens a member menu on a row member, and suppresses the browser's own menu there", () => {
+    renderGrid()
+    const notCancelled = fireEvent.contextMenu(rowHeaderFor(/COMPENSATION/), { clientX: 10, clientY: 10 })
+
+    // fireEvent returns false when a handler called preventDefault -- i.e. the native
+    // browser menu was suppressed here, which is the whole point on an eligible cell.
+    expect(notCancelled).toBe(false)
+    expect(screen.getByRole("menu")).toBeInTheDocument()
+    expect(screen.getByRole("menuitem", { name: "Expand this member" })).toBeInTheDocument()
+    expect(screen.getByRole("menuitem", { name: "Keep only this value" })).toBeInTheDocument()
+  })
+
+  it("opens a measure-cell menu on a value cell and a measure menu on its header", () => {
+    renderGrid()
+
+    openOn(screen.getAllByRole("cell")[0])
+    expect(screen.getByRole("menuitem", { name: "Copy formatted value" })).toBeInTheDocument()
+    expect(screen.getByRole("menuitem", { name: /Sort rows ascending by this measure/ })).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
+
+    openOn(screen.getByRole("columnheader", { name: /Actual/ }))
+    expect(screen.getByRole("menuitem", { name: "Move measure left" })).toBeInTheDocument()
+    expect(screen.queryByRole("menuitem", { name: "Copy formatted value" })).not.toBeInTheDocument()
+  })
+
+  it("opens a field-header menu on the row-field corner header", () => {
+    renderGrid()
+    openOn(screen.getByRole("columnheader", { name: "IS" }))
+
+    expect(screen.getByRole("menuitem", { name: "Sort ascending" })).toBeInTheDocument()
+    // Compact's single corner header stands for every field on the axis, so its
+    // placement actions are the whole-hierarchy batch.
+    expect(screen.getByRole("menuitem", { name: "Remove hierarchy" })).toBeInTheDocument()
+  })
+
+  // 4/5. No cell in this grid is focusable (the project deliberately declined a treegrid
+  // roving-tabindex model), so the keyboard path is the always-present trigger button.
+  it("opens the same menu from the trigger via Shift+F10 and via the ContextMenu key", () => {
+    renderGrid()
+    const trigger = screen.getAllByRole("button", { name: /More actions for/ })[0]
+
+    fireEvent.keyDown(trigger, { key: "F10", shiftKey: true })
+    expect(screen.getByRole("menu")).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
+
+    fireEvent.keyDown(trigger, { key: "ContextMenu" })
+    expect(screen.getByRole("menu")).toBeInTheDocument()
+  })
+
+  it("reaches the trigger by keyboard: it is a real button in the tab order", () => {
+    renderGrid()
+    const trigger = screen.getAllByRole("button", { name: /More actions for/ })[0]
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu")
+    expect(trigger.tabIndex).toBeGreaterThanOrEqual(0)
+  })
+
+  // 6/7/8. Closing paths, and the invariant that merely opening changes nothing.
+  it("Escape closes and returns focus to the element that opened the menu", () => {
+    renderGrid()
+    const trigger = screen.getAllByRole("button", { name: /More actions for/ })[0]
+    fireEvent.click(trigger)
+
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
+
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it("an outside pointerdown closes the menu", () => {
+    renderGrid()
+    openOn(rowHeaderFor(/COMPENSATION/))
+    expect(screen.getByRole("menu")).toBeInTheDocument()
+
+    fireEvent.pointerDown(document.body)
+
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument()
+  })
+
+  it("opening and closing without choosing an action dispatches nothing", () => {
+    const { dispatchCommands } = renderGrid()
+
+    openOn(rowHeaderFor(/COMPENSATION/))
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
+
+    expect(dispatchCommands).not.toHaveBeenCalled()
+  })
+
+  // 30. A second open replaces the first: menuState is single-valued.
+  it("opening a second menu replaces the first rather than stacking", () => {
+    renderGrid()
+    openOn(rowHeaderFor(/COMPENSATION/))
+    openOn(screen.getByRole("columnheader", { name: /Actual/ }))
+
+    expect(screen.getAllByRole("menu")).toHaveLength(1)
+    expect(screen.getByRole("menuitem", { name: "Move measure left" })).toBeInTheDocument()
+  })
+
+  // 31. A re-run must never leave a menu hanging over rows that no longer exist.
+  it("a new query result closes an open menu", () => {
+    const { rerender } = render(
+      <CrosstabGrid result={menuResult()} definition={definitionWith()} dispatchCommands={vi.fn()} />,
+    )
+    openOn(rowHeaderFor(/COMPENSATION/))
+    expect(screen.getByRole("menu")).toBeInTheDocument()
+
+    rerender(
+      <CrosstabGrid
+        result={menuResult({ stateRevision: 2 })}
+        definition={definitionWith()}
+        dispatchCommands={vi.fn()}
+      />,
+    )
+
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument()
+  })
+
+  // 32. Unmounting while open must not leave listeners behind that fire later.
+  it("unmounting while the menu is open removes its listeners", () => {
+    const removeSpy = vi.spyOn(document, "removeEventListener")
+    const { unmount } = render(
+      <CrosstabGrid result={menuResult()} definition={definitionWith()} dispatchCommands={vi.fn()} />,
+    )
+    openOn(rowHeaderFor(/COMPENSATION/))
+    unmount()
+
+    expect(removeSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function), true)
+    // A late outside click must not throw against the unmounted tree.
+    expect(() => fireEvent.pointerDown(document.body)).not.toThrow()
+    removeSpy.mockRestore()
+  })
+
+  // 9/10. The same semantic action from both layouts.
+  it("drill actions dispatch the same canonical command in Compact and in Tabular", () => {
+    const compact = renderGrid()
+    openOn(rowHeaderFor(/COMPENSATION/))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Collapse this member" }))
+    expect(compact.dispatchCommands).toHaveBeenCalledWith([
+      { type: "DrillDown", axis: "rows", key: joinValuePrefix(["COMPENSATION"]) },
+    ])
+
+    cleanup()
+
+    const tabular = renderGrid({ rowLayout: "tabular" })
+    openOn(screen.getAllByRole("rowheader", { name: /COMPENSATION/ })[0])
+    fireEvent.click(screen.getByRole("menuitem", { name: "Collapse this member" }))
+    expect(tabular.dispatchCommands).toHaveBeenCalledWith([
+      { type: "DrillDown", axis: "rows", key: joinValuePrefix(["COMPENSATION"]) },
+    ])
+  })
+
+  // 15/16. Grand Total and a real (Blank) member are different things, and neither may
+  // produce an invalid filter.
+  // produce an invalid filter.
+  it("offers no filter-by-value on Grand Total, and none on a real blank member either", () => {
+    renderGrid()
+
+    // Grand Total is not a member of anything, so it must never offer to filter BY itself.
+    openOn(rowHeaderFor(/Grand Total/))
+    const onGrandTotal = screen.queryByRole("menuitem", { name: "Keep only this value" })
+    expect(onGrandTotal === null || (onGrandTotal as HTMLButtonElement).disabled).toBe(true)
+    cleanup()
+
+    // The real blank member renders as "(Blank)" and is NOT the grand total: it gets its
+    // own menu, but filter-by-value stays unavailable because a null member key cannot be
+    // serialized into a FilterValue (whose key is non-nullable client- and server-side).
+    renderGrid()
+    openOn(rowHeaderFor(/(Blank)/))
+    const onBlank = screen.queryByRole("menuitem", { name: "Keep only this value" })
+    expect(onBlank === null || (onBlank as HTMLButtonElement).disabled).toBe(true)
+    // It still gets navigation actions, proving it was treated as a member at all.
+    expect(screen.getByRole("menuitem", { name: /Expand all at this level/ })).toBeInTheDocument()
+  })
+
+  // 17/18/19. The filter actions dispatch the canonical ApplyFilter with the right mode and
+  // the member's own KEY, never its caption.
+  it("Keep only and Exclude dispatch ApplyFilter with include/exclude and the semantic key", () => {
+    const { dispatchCommands } = renderGrid()
+
+    openOn(rowHeaderFor(/SALARIES/))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Keep only this value" }))
+
+    const keepOnly = dispatchCommands.mock.calls[0][0]
+    const applyInclude = keepOnly.find((c: AnalysisCommand) => c.type === "ApplyFilter")
+    expect(applyInclude).toMatchObject({
+      type: "ApplyFilter",
+      objectId: "level::Account::IS::Account",
+      mode: "include",
+      values: [{ key: "SALARIES" }],
+    })
+
+    dispatchCommands.mockClear()
+    openOn(rowHeaderFor(/SALARIES/))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Exclude this value" }))
+    const applyExclude = dispatchCommands.mock.calls[0][0].find((c: AnalysisCommand) => c.type === "ApplyFilter")
+    expect(applyExclude).toMatchObject({ mode: "exclude", values: [{ key: "SALARIES" }] })
+  })
+
+  // 20/21. Moving the hierarchy is atomic: one dispatch, one command per field, no field
+  // added without being removed from its old axis.
+  it("moves the whole hierarchy between axes in one gesture without duplicating a field", () => {
+    const { dispatchCommands } = renderGrid()
+
+    openOn(rowHeaderFor(/COMPENSATION/))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move hierarchy to Columns" }))
+
+    expect(dispatchCommands).toHaveBeenCalledTimes(1)
+    expect(dispatchCommands.mock.calls[0][0]).toEqual([
+      { type: "MoveAxisItem", fromAxis: "rows", toAxis: "columns", objectId: "level::Account::IS::L1" },
+      { type: "MoveAxisItem", fromAxis: "rows", toAxis: "columns", objectId: "level::Account::IS::Account" },
+    ])
+  })
+
+  // 26. Sorting by a measure goes through the existing ChangeSort command.
+  it("sorting by a measure dispatches ChangeSort against the measure's own object ID", () => {
+    const { dispatchCommands } = renderGrid()
+
+    openOn(screen.getAllByRole("cell")[0])
+    fireEvent.click(screen.getByRole("menuitem", { name: /Sort rows descending by this measure/ }))
+
+    expect(dispatchCommands).toHaveBeenCalledWith([
+      { type: "ChangeSort", target: "rows", by: "measure::MG::Actual", direction: "desc" },
+    ])
+  })
+
+  // 27/28. Clipboard: the right text, and a rejecting Clipboard API must not break the grid.
+  it("copies the formatted and the raw value, and survives a rejected clipboard write", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { clipboard: { writeText } })
+    const { dispatchCommands } = renderGrid()
+
+    openOn(screen.getAllByRole("cell")[1])
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy formatted value" }))
+    expect(writeText).toHaveBeenCalledWith("10")
+    // A clipboard action is not an analysis change.
+    expect(dispatchCommands).not.toHaveBeenCalled()
+
+    openOn(screen.getAllByRole("cell")[1])
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy raw value" }))
+    expect(writeText).toHaveBeenLastCalledWith("10")
+
+    writeText.mockRejectedValueOnce(new Error("denied"))
+    openOn(screen.getAllByRole("cell")[1])
+    expect(() => fireEvent.click(screen.getByRole("menuitem", { name: "Copy raw value" }))).not.toThrow()
+    await Promise.resolve()
+  })
+
+  // 29. A disabled item must not run its action.
+  it("a disabled item dispatches nothing when activated", () => {
+    const { dispatchCommands } = renderGrid({
+      drill: { collapsedRowKeys: [joinValuePrefix(["COMPENSATION"])], collapsedColumnKeys: [] },
+    })
+
+    openOn(rowHeaderFor(/COMPENSATION/))
+    const collapse = screen.getByRole("menuitem", { name: "Collapse this member" })
+    expect(collapse).toBeDisabled()
+    fireEvent.click(collapse)
+
+    expect(dispatchCommands).not.toHaveBeenCalled()
+  })
+
+  it("has no automated accessibility violations while the menu is open", async () => {
+    renderGrid()
+    openOn(rowHeaderFor(/COMPENSATION/))
+    expect(await axe(document.querySelector(".crosstab-grid__viewport") as HTMLElement)).toHaveNoViolations()
+  })
+})
+
+// Undo/redo belongs to the history store above the grid, not to the grid, so these drive a
+// REAL useAnalysisHistory rather than a vi.fn(): a menu click has to land in canonical
+// state, and one menu click has to be exactly one undo step.
+describe("CrosstabGrid contextual menu through the real history store", () => {
+  const FIELDS = [
+    { objectId: "level::Account::IS::L1", caption: "Account IS L1", dataType: "string" },
+    { objectId: "level::Account::IS::Account", caption: "Account IS", dataType: "string" },
+  ]
+  const AXIS: AxisMember[] = [
+    member([null, null], { isSubtotal: true, isGrandTotal: true }),
+    member(["COMPENSATION", null], { isSubtotal: true }),
+    member(["COMPENSATION", "SALARIES"]),
+  ]
+
+  // Every field the menu can act on must resolve, or the reducer rejects the command --
+  // the same ObjectAuthorization contract every other gesture goes through.
+  const AUTHORIZATION = {
+    resolve: (objectId: string) =>
+      objectId.startsWith("measure::")
+        ? ({ kind: "measure" as const, physicalKey: objectId })
+        : ({ kind: "column" as const, physicalKey: objectId }),
+  }
+
+  function Harness(props: { readonly onState: (h: ReturnType<typeof useAnalysisHistory>) => void }) {
+    const history = useAnalysisHistory("model-1", AUTHORIZATION)
+    props.onState(history)
+    return (
+      <CrosstabGrid
+        result={baseResult({
+          rowFields: FIELDS,
+          columnFields: [],
+          columnAxis: [],
+          measures: [{ objectId: "measure::MG::Actual", caption: "Actual", dataType: "double", formatString: null }],
+          rowAxis: AXIS,
+          cells: AXIS.map((_, i) => [[cell(i, String(i))]]),
+        })}
+        definition={history.definition}
+        dispatchCommands={history.dispatchCommands}
+        drill={history.definition.drill}
+      />
+    )
+  }
+
+  function renderWithHistory() {
+    let latest: ReturnType<typeof useAnalysisHistory> | null = null
+    render(<Harness onState={(h) => { latest = h }} />)
+    // Seed the axis the menu will act on, exactly as a drag/keyboard insertion would.
+    act(() => {
+      latest!.dispatchCommands([
+        { type: "AddAxisItem", axis: "rows", objectId: FIELDS[0].objectId },
+        { type: "AddAxisItem", axis: "rows", objectId: FIELDS[1].objectId },
+      ])
+    })
+    return { history: () => latest! }
+  }
+
+  it("a Keep only click lands in canonical state, and Undo/Redo move it back and forth as ONE step", () => {
+    const { history } = renderWithHistory()
+    expect(history().definition.filters).toHaveLength(0)
+
+    fireEvent.contextMenu(screen.getByRole("rowheader", { name: /SALARIES/ }), { clientX: 10, clientY: 10 })
+    act(() => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Keep only this value" }))
+    })
+
+    // One click produced a real include-mode filter on the member's own field.
+    const applied = history().definition.filters
+    expect(applied).toHaveLength(1)
+    expect(applied[0]).toMatchObject({ objectId: FIELDS[1].objectId, mode: "include" })
+    expect(applied[0].values.map((v) => v.key)).toEqual(["SALARIES"])
+
+    // ONE undo step, not one per command in the batch.
+    expect(history().canUndo).toBe(true)
+    act(() => history().undo())
+    expect(history().definition.filters).toHaveLength(0)
+
+    act(() => history().redo())
+    expect(history().definition.filters).toHaveLength(1)
+    expect(history().definition.filters[0].mode).toBe("include")
+  })
+
+  it("a hierarchy move is atomic in canonical state: both fields change axis, neither is duplicated", () => {
+    const { history } = renderWithHistory()
+    expect(history().definition.rows).toHaveLength(2)
+
+    fireEvent.contextMenu(screen.getByRole("rowheader", { name: /COMPENSATION/ }), { clientX: 10, clientY: 10 })
+    act(() => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Move hierarchy to Columns" }))
+    })
+
+    expect(history().definition.rows).toHaveLength(0)
+    expect(history().definition.columns.map((i) => i.objectId)).toEqual(FIELDS.map((f) => f.objectId))
+
+    act(() => history().undo())
+    expect(history().definition.rows.map((i) => i.objectId)).toEqual(FIELDS.map((f) => f.objectId))
+    expect(history().definition.columns).toHaveLength(0)
+  })
+
+  it("opening and dismissing the menu leaves canonical state byte-identical", () => {
+    const { history } = renderWithHistory()
+    const before = history().definition
+
+    fireEvent.contextMenu(screen.getByRole("rowheader", { name: /COMPENSATION/ }), { clientX: 10, clientY: 10 })
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" })
+
+    expect(history().definition).toBe(before)
   })
 })

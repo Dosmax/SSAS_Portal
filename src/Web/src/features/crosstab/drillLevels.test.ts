@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 import type { AxisMember } from "../../api/types"
 import {
+  branchDescendants,
   collapseKeyFor,
   collapseKeysForLevel,
+  directChildren,
   hasCollapsibleLevels,
   isHiddenByCollapse,
   subtotalBoundary,
@@ -105,5 +107,49 @@ describe("drillLevels", () => {
 
     const stepBackIn = collapseKeysForLevel(THREE_LEVEL_AXIS, 3, 3)
     expect(stepBackIn).toEqual(atThree)
+  })
+})
+
+describe("branchDescendants / directChildren", () => {
+  // Powers the crosstab context menu's per-member "Expand/Collapse entire branch" and
+  // "Expand one level below" actions -- scoped to ONE member's own subtree, unlike
+  // collapseKeysForLevel (a whole axis level).
+  it("branchDescendants returns every deeper member sharing the ancestor's own value prefix, not siblings", () => {
+    const canadaBc = THREE_LEVEL_AXIS[2] // ["Canada", "BC", null]
+    const descendants = branchDescendants(THREE_LEVEL_AXIS, canadaBc)
+
+    expect(descendants.map((m) => m.values)).toEqual([
+      ["Canada", "BC", "Vancouver"],
+      ["Canada", "BC", "Victoria"],
+    ])
+  })
+
+  it("branchDescendants returns nothing for the grand total (boundary 0 has no branch of its own)", () => {
+    expect(branchDescendants(THREE_LEVEL_AXIS, THREE_LEVEL_AXIS[0])).toEqual([])
+  })
+
+  it("branchDescendants returns nothing for a leaf member", () => {
+    const vancouver = THREE_LEVEL_AXIS[3]
+    expect(branchDescendants(THREE_LEVEL_AXIS, vancouver)).toEqual([])
+  })
+
+  it("directChildren returns only the immediate next level, not grandchildren", () => {
+    const canada = THREE_LEVEL_AXIS[1] // ["Canada", null, null]
+    const children = directChildren(THREE_LEVEL_AXIS, canada)
+
+    expect(children.map((m) => m.values)).toEqual([
+      ["Canada", "BC", null],
+      ["Canada", "ON", null],
+    ])
+  })
+
+  it("does not confuse an unrelated member whose values happen to share a text prefix", () => {
+    // "Canada" and "CanadaEast" (say) must never be treated as ancestor/descendant just
+    // because one string starts with the other -- branchDescendants compares by VALUES
+    // slices, not by string prefix.
+    const canada = member(["Canada", null, null])
+    const canadaEast = member(["CanadaEast", "Region", null])
+    const axis = [canada, canadaEast]
+    expect(branchDescendants(axis, canada)).toEqual([])
   })
 })
