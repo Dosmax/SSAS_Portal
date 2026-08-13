@@ -290,6 +290,56 @@ rollback validation.
   **Tests:** authorization tests; truncation tests; a reconciliation test.
   **Manual:** drill a cell, export the detail, reconcile the total.
 
+- **TASK-0030 — Stop asking SSAS for subtotals nobody asked for.**
+  **User problem:** an 11-level hierarchy with 3 measures and one context filter takes 13-15
+  seconds, and roughly 10 of those seconds buy nothing. Turning "Show subtotals" OFF does not
+  make it faster, because it does not change the query at all.
+  **Measured** on `income-statements-cube`, `Responsibility Hierarchy` (11 levels), Actual +
+  Budget + YTD Budget, filtered to FY 2026/27, through the running API:
+
+  | Shape | End to end | SSAS | Rows |
+  |---|---:|---:|---:|
+  | 11 levels, no totals | 2.7 s | ~1.5 s | 2,937 |
+  | 11 levels, row totals ON (today) | 11-15 s | ~9.8-29 s cold | 19,085 |
+  | 1 / 3 / 5 / 6 / 11 levels, totals ON | 1.1 / 1.25 / 2.3 / 3.5 / 13 s | | |
+
+  Cost tracks the LEVEL COUNT only. Dropping from 3 measures to 1 changed nothing (11.2 s vs
+  14.2 s); removing the context filter made it SLOWER (15.4 s), as expected. TASK-0021's model
+  sort keys cost nothing measurable (2,290 ms vs 2,297 ms with them suppressed), and the
+  captured DAX confirms none is even emitted for this hierarchy.
+  **Root cause:** `SsasDaxCompiler.AppendAxis` branches on `Totals.Rows`/`Totals.Columns`
+  only -- it never reads `Totals.Subtotals`. With totals on it emits
+  `ROLLUPADDISSUBTOTAL(c1, "__rowTotal0", ... c11, "__rowTotal10")`, asking SSAS for twelve
+  granularities. The transformer then discards the subtotal rows when the user has them off.
+  16,148 of the 19,085 returned rows are rollup rows.
+  **Outcome:** a grand total costs one extra granularity, not eleven.
+  **Scope:** when subtotals are off, roll the axis up as ONE group --
+  `ROLLUPADDISSUBTOTAL(ROLLUPGROUP(c1, ..., cn), "__rowTotal0")` -- with the matching single
+  flag column and a single structural ORDER BY key. Both axes. A probe of exactly this shape
+  measured **2.8 s end to end, ~1.5 s in SSAS**, against 11.1 s today. The probe was a timing
+  instrument only: it was NOT verified to place the grand-total row correctly (it returned the
+  same 2,937 rows as the no-totals shape, so the total row's presence is unconfirmed), and it
+  has been reverted. Confirming that is the first job of this task, not an assumption to
+  inherit.
+  **Non-goals:** changing what subtotals mean when they ARE on -- twelve granularities is then
+  what the user asked for; client-side aggregation of any kind.
+  **Dependencies:** none. TASK-0018's structural ordering must keep working with one flag.
+  **Risk:** high -- DAX compiler, and a wrong rollup silently changes displayed totals.
+  **Impact:** compiler, query-result transformer, the ordering contract.
+  **Security:** none new; no identifier or literal handling changes.
+  **Acceptance:** with subtotals off, the grand total is present and equals today's value, no
+  subtotal row is returned, and the same analysis runs in a small fraction of the time. With
+  subtotals on, behavior and ordering are byte-identical to today.
+  **Tests:** compiler tests for both shapes on rows and on columns; a transformer test that
+  the grand total survives with one flag; a regression test that subtotals ON is unchanged.
+  **Manual:** the 11-level Responsibility analysis with subtotals off, timed, and its grand
+  total reconciled against the same analysis with subtotals on.
+
+  **Deeper limit, not in this task:** even with subtotals ON and legitimately needed, 13-15
+  seconds is poor. That is SSAS computing twelve granularities over three measures, and the
+  only remedies are model-side (aggregations, a flattened parent-child column) or product-side
+  (query on demand per expanded branch). Worth its own investigation once this one lands.
+
 ## User-requested features (beyond original backlog)
 
 - ~~TASK-0017 — Hierarchy/Level browsing and "Run Query" button.~~ Done, see
