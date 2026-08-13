@@ -122,6 +122,19 @@
   **Tests:** compiler tests for the substituted ordering expression and for the fallback;
   a real-SSAS proof against a fiscal-period field on the corporate model.
   **Manual:** put Fiscal Period on Rows and confirm chronological, not alphabetical, order.
+  **Discovery (read-only, corporate dev server, `IncomeStatementsCube`):** 40 of 293
+  columns define a Sort By Column, and **all 40 sort targets are hidden** `(IsHidden=True)`.
+  Visible display columns point at hidden sort columns — for example `Account OCG L1..L5`,
+  `Department` and `Fund` each reference a dedicated `*_Sort` column. Two consequences
+  that shape the design before any code is written:
+  1. The sort column must influence ordering while staying UNDISCOVERABLE — never in
+     Model Explorer, never selectable, never accepted as a request-supplied object ID.
+     It is resolved server-side from the caller's own authorized snapshot only.
+  2. The affected fields include the Account OCG levels this project has been testing
+     against, so their current alphabetical order is very likely semantically wrong
+     today. The task is worth more than the month-name case suggested.
+  OLS remains the gate: if the hidden target is not authorized for the caller, fall back
+  to the TASK-0018 deterministic order and surface a non-sensitive reason.
 
 ## User-requested features (beyond original backlog)
 
