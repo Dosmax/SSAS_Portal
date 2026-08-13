@@ -17,6 +17,7 @@
 | Document | Contains | Read when |
 |---|---|---|
 | [STATE.md](STATE.md) | Current phase, active work, blockers, verified commands | Every task |
+| [PRODUCT_OWNER.md](PRODUCT_OWNER.md) | Decision authority, priorities, acceptance and evidence standards, autonomy limits | Choosing work, shaping a task, accepting a feature, or deciding whether to stop and ask |
 | [../.vibe/context-budget.yaml](../.vibe/context-budget.yaml) | Context limits and exclusions | Every task |
 | [../.vibe/risk-policy.yaml](../.vibe/risk-policy.yaml) | Risk routing and approval gates | Every task |
 
