@@ -1215,4 +1215,54 @@ public sealed class SsasDaxCompilerTests
         Assert.Equal(2, plan.OutputColumns.Count(c => c.Role == QueryPlanColumnRole.RowGroupBy));
         Assert.Equal(2, plan.OutputColumns.Count(c => c.Role == QueryPlanColumnRole.ColumnGroupBy));
     }
+
+    [Fact]
+    public void Compile_GroupedRollupWithALabelSortOnADeeperField_StillPutsTheGrandTotalFirst()
+    {
+        // The structural flag describes the WHOLE axis in grouped mode, so it has to lead the
+        // ORDER BY whichever field the user sorted. Sorting a deeper field DESC without it
+        // puts the grand total -- whose value is blank, and blank sorts LAST under DESC --
+        // beneath every detail row it summarizes.
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(Rows: true, Columns: false, Subtotals: false)) with
+        {
+            Sorts = new List<ResolvedSortItem>
+            {
+                LabelSort(ResolvedAxis.Rows, "Product Subcategory", "Product Subcategory Name", "desc")
+            }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains("ORDER BY [__rowTotal0] DESC", plan.Dax);
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__rowTotal0] DESC")
+                < IndexOfKey(plan.Dax, "'Product Subcategory'[Product Subcategory Name] DESC"),
+            "the axis flag must lead, or a DESC label sort buries the grand total");
+    }
+
+    [Fact]
+    public void Compile_GroupedRollupWithALabelSortOnADeeperField_AscendingAlsoBreaksTheTie()
+    {
+        // ASC would put the blank-valued grand total first by luck, but a genuine (Blank)
+        // member on the sorted field ties with it and DAX guarantees no order between ties.
+        // The flag is what separates them -- the same reason TASK-0018 emits it at all.
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(Rows: true, Columns: false, Subtotals: false)) with
+        {
+            Sorts = new List<ResolvedSortItem>
+            {
+                LabelSort(ResolvedAxis.Rows, "Product Subcategory", "Product Subcategory Name", "asc")
+            }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__rowTotal0] DESC")
+                < IndexOfKey(plan.Dax, "'Product Subcategory'[Product Subcategory Name] ASC"),
+            "a blank member must never tie with the grand total");
+    }
 }

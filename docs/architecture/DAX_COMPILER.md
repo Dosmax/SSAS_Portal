@@ -38,6 +38,30 @@ Use a table-returning `EVALUATE` query. `SUMMARIZECOLUMNS` is the baseline for g
 
 Use SSAS/model measure evaluation and explicit total flags such as a `ROLLUPADDISSUBTOTAL` pattern where appropriate. Never sum visible child cells as the default, because ratios, distinct counts, percentages, and semi-additive measures can be incorrect.
 
+The rollup SHAPE follows the whole totals state, not just the axis's own grand-total flag
+(TASK-0030). One decision, `AxisRollup.ModeFor`, is read by the compiler when it emits flag
+columns and by the result transformer when it reads them back, so the two cannot disagree
+about what a flag means:
+
+| Grand Total | Subtotals | Mode | Emitted |
+|---|---|---|---|
+| Off | Off | `None` | plain group-by columns, no flag columns |
+| On | Off | `Grouped` | `ROLLUPADDISSUBTOTAL(ROLLUPGROUP(c1..cN), "__rowTotal0")` — detail rows plus one grand total, ONE flag for the axis |
+| On | On | `PerLevel` | one rollup and one flag per field |
+| Off | On | `None` | undefined by the product; pinned to today's behavior and reported, not decided |
+
+Asking for a rollup per level when only a grand total will be shown makes SSAS compute N+1
+granularities for a result that displays two. Measured on the corporate income statements
+model: 19,085 rows of which 16,148 were discarded, 11-15 s against 2.7 s.
+
+A single-field axis is always `Grouped` — its only rollup IS the grand total, so both modes
+emit identical DAX.
+
+In `Grouped` mode the axis's single flag is the structural ORDER BY key for EVERY field, not
+only the outermost. An explicit label sort names one specific field, and without this a sort
+on a deeper field would emit no structural key: under DESC the grand total's blank value
+sorts last, burying it beneath the rows it summarizes.
+
 ## Sorting and Top/Bottom
 
 - Label sorting orders resolved group-by columns.

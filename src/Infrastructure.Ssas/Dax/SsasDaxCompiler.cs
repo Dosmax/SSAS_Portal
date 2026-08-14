@@ -231,19 +231,17 @@ public sealed class SsasDaxCompiler : IDaxCompiler
         //     own detail rows. Covered by SsasDaxCompilerTests'
         //     "label DESC keeps the subtotal ahead of its own detail rows".
         //
-        // TASK-0030: a GROUPED rollup has one flag for the whole axis, not one per field, so
-        // only the outermost field carries it. That is the correct position for it too --
-        // the single grand-total row must precede every detail row, and nothing else needs
-        // separating, because a grouped rollup produces no intermediate granularity that
-        // could tie with a detail row.
+        // TASK-0030: a GROUPED rollup has ONE flag describing the whole axis, so every field
+        // resolves to that same flag rather than to its own. Returning null for the deeper
+        // fields instead would look equivalent -- the default per-field loop starts at 0 and
+        // would emit it anyway -- but an explicit LABEL sort asks for one specific field's
+        // key, and a sort on a deeper field would then get no structural key at all: under
+        // DESC the grand total's blank value sorts LAST, burying it beneath the rows it
+        // summarizes, and under ASC it ties with any genuine (Blank) member on that field.
+        // AddKey dedups by expression, so answering with the same flag every time is free.
         OrderKey? SubtotalFlagKey(int fieldIndex)
         {
             if (rollupMode == AxisRollupMode.None)
-            {
-                return null;
-            }
-
-            if (rollupMode == AxisRollupMode.Grouped && fieldIndex > 0)
             {
                 return null;
             }

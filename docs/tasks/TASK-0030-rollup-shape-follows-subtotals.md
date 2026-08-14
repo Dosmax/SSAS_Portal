@@ -5,7 +5,7 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [BACKLOG.md](BACKLOG.md), [TASK-0018-deterministic-axis-ordering.md](TASK-0018-deterministic-axis-ordering.md), [../architecture/DAX_COMPILER.md](../architecture/DAX_COMPILER.md), [../architecture/ANALYSIS_STATE.md](../architecture/ANALYSIS_STATE.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Implemented and verified against the real model. Reviews pending.
+Status: Implemented, verified against the real model, both independent reviews closed. Awaiting the PO's manual pass and the decision on Grand Total OFF / Subtotals ON.
 Owner: Unassigned
 Risk: high (DAX compiler and result transformer; a wrong rollup silently changes displayed totals)
 Classification: P0 -- correctness of a user-facing control plus a large, unnecessary load on SSAS
@@ -197,11 +197,53 @@ three measures, and the remedies are model-side or product-side, not compiler-si
 separately as TASK-0031 (on-demand execution per expanded branch, parent-child models, model
 aggregations, other strategies for deep hierarchies). The corporate model was not modified.
 
+## Review findings
+
+Two independent reviews ran against `ff45913`.
+
+**Security review: no findings at any severity.** It confirmed the authorized field set, the
+filter/context boundary, the RLS enforcement point and the logging surface are all provably
+unchanged: `ROLLUPGROUP` wraps the same quoted references the per-level rollup already named,
+`TREATAS` and the Top/Bottom `DEFINE` block never read the rollup mode, and
+`Array.Fill(flags, true)` runs only inside `if (isGrandTotal)`, where `isGrandTotal` comes
+from SSAS's own flag rather than from value nullness — so a genuine `(Blank)` member is never
+promoted to a total.
+
+One non-blocking recommendation stands open and CANNOT be closed here: the real-model proof
+above used an unrestricted identity, so RLS combined with a grouped rollup is argued from
+SSAS semantics rather than evidenced. Doing that needs two controlled Windows identities in
+different SSAS roles — the ADR-010 blocker. Recorded as a coverage gap, not a defect.
+
+**Code review: one High, one Low, plus coverage gaps. All fixed.**
+
+The High was real and is the kind of bug this task could easily have shipped. In grouped mode
+`SubtotalFlagKey` returned the axis flag only for field index 0. The default ordering loop
+starts at 0, so it looked equivalent — but an explicit LABEL sort asks for one specific
+field's key, and a sort on a deeper field therefore got no structural key at all. Under DESC
+the grand total's blank value sorts LAST, burying it beneath every row it summarizes; under
+ASC it survived by luck and tied with any genuine `(Blank)` member on the sorted field, which
+is precisely the non-deterministic tie TASK-0018 exists to prevent.
+
+The flag describes the whole axis, so it is now returned for every field index; `AddKey`
+already dedups by expression, so answering the same thing every time costs nothing. Two tests
+reproduce the defect and fail without the fix. Verified against the real model afterwards: a
+label sort on `Responsibility L3`, both ASC and DESC, puts the grand total at row 0.
+
+The Low was this task's own stale documentation — the transformer's class comment still said
+"the compiler always requests SSAS's full hierarchical rollup when totals are on", which this
+change made false. Rewritten to describe the three modes, including that grouped mode is the
+one place the transformer adds structure rather than only filtering.
+
+Three coverage gaps the review named are now tested: blank suppression, zero suppression and
+axis truncation, each alongside a grouped rollup, each asserting the grand total survives.
+
+`docs/architecture/DAX_COMPILER.md` "Totals/subtotals" now carries the state matrix.
+
 ## Completion criteria
 
 Met: `Totals.Subtotals` participates in compilation; subtotals off yields only a grand total;
 subtotals on is unchanged; totals off yields no rollup; Rows and Columns share one rule; the
 leaf set, its order and the exports are provably unchanged.
 
-Outstanding: the two independent reviews, the PO's manual pass, and the PO's decision on the
-Grand Total OFF / Subtotals ON state.
+Outstanding: the PO's manual pass, the PO's decision on the Grand Total OFF / Subtotals ON
+state, and the RLS-restricted verification that needs the ADR-010 two-identity environment.

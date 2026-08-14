@@ -12,11 +12,25 @@ namespace SsasStudio.Infrastructure.Ssas.Query;
 /// per <see cref="Naming"/>.
 ///
 /// Subtotal-level presentation (docs/architecture/DAX_COMPILER.md "Totals/subtotals" and
-/// "Suppression"): the compiler always requests SSAS's full hierarchical rollup when
-/// totals are on; this class decides, purely by filtering already-server-evaluated axis
-/// members, whether intermediate per-level subtotal rows/columns are shown
-/// (<c>Totals.Subtotals</c>) or only detail rows plus the single grand total. No total or
-/// subtotal number is ever computed here — every value comes straight from the reader.
+/// "Suppression"). Since TASK-0030 the compiler requests one of three shapes, decided by
+/// <see cref="AxisRollup.ModeFor"/> and re-read here from the same helper so the two cannot
+/// disagree about what a flag column means:
+///
+/// - <c>None</c>: no rollup, no flag columns.
+/// - <c>PerLevel</c> (subtotals on): one rollup and one flag per field. This class filters
+///   nothing extra; every granularity SSAS returned is shown.
+/// - <c>Grouped</c> (grand total on, subtotals off): the axis is rolled up as ONE group, so
+///   SSAS returns detail rows plus a single grand total and no intermediate granularity is
+///   requested at all. The wire format carries ONE flag for the whole axis, which this class
+///   expands into the per-field <c>rolledUpFields</c> signal downstream consumers read --
+///   the only place it adds information rather than filtering, and it adds structure, never
+///   a number.
+///
+/// It used to be true that the compiler always requested the full rollup and this class
+/// purely filtered it. That cost SSAS N+1 granularities for a result that showed two.
+///
+/// No total or subtotal number is ever computed here — every value comes straight from the
+/// reader.
 /// </summary>
 public sealed class SsasQueryResultTransformer : IQueryResultTransformer
 {

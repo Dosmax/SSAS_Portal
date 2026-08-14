@@ -833,4 +833,106 @@ public sealed class SsasQueryResultTransformerTests
         Assert.Single(result.RowAxis, r => r.IsGrandTotal);
         Assert.Single(result.ColumnAxis, c => c.IsGrandTotal);
     }
+
+    // Coverage gaps named by the independent code review: suppression and truncation had no
+    // test alongside a grouped rollup, and both read the total flags.
+
+    [Fact]
+    public void Transform_GroupedRollup_BlankSuppressionNeverRemovesTheGrandTotal()
+    {
+        var outputColumns = new List<QueryPlanColumn>
+        {
+            RowColumn("Product", "Category", 0),
+            RowColumn("Product", "Subcategory", 1),
+            RowFlag(0),
+            MeasureColumn(0)
+        };
+
+        var plan = Plan(
+            outputColumns,
+            new TotalsFlags(Rows: true, Columns: false, Subtotals: false),
+            new SuppressionFlags(BlankRows: true, BlankColumns: false, ZeroRows: false, ZeroColumns: false));
+
+        var raw = new RawQueryResult(
+            new List<string> { "Product[Category]", "Product[Subcategory]", "[__rowTotal0]", "[m0]" },
+            new List<IReadOnlyList<object?>>
+            {
+                new object?[] { null, null, true, 220m },
+                new object?[] { "Bikes", "Road", false, 100m },
+                // An all-blank detail row: suppression's actual target.
+                new object?[] { "Bikes", "Gravel", false, null },
+                new object?[] { "Bikes", "Mountain", false, 120m }
+            },
+            false,
+            TimeSpan.Zero);
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        Assert.Single(result.RowAxis, r => r.IsGrandTotal);
+        Assert.Equal(3, result.RowAxis.Count);
+        Assert.DoesNotContain(result.RowAxis, r => r.Values.SequenceEqual(new[] { "Bikes", "Gravel" }));
+    }
+
+    [Fact]
+    public void Transform_GroupedRollup_ZeroSuppressionNeverRemovesTheGrandTotal()
+    {
+        // A grand total of zero is a fact about the data, not an empty row. Suppression
+        // removes rows that carry nothing; the total carries the answer.
+        var outputColumns = new List<QueryPlanColumn>
+        {
+            RowColumn("Product", "Category", 0),
+            RowColumn("Product", "Subcategory", 1),
+            RowFlag(0),
+            MeasureColumn(0)
+        };
+
+        var plan = Plan(
+            outputColumns,
+            new TotalsFlags(Rows: true, Columns: false, Subtotals: false),
+            new SuppressionFlags(BlankRows: false, BlankColumns: false, ZeroRows: true, ZeroColumns: false));
+
+        var raw = new RawQueryResult(
+            new List<string> { "Product[Category]", "Product[Subcategory]", "[__rowTotal0]", "[m0]" },
+            new List<IReadOnlyList<object?>>
+            {
+                new object?[] { null, null, true, 0m },
+                new object?[] { "Bikes", "Road", false, 100m },
+                new object?[] { "Bikes", "Gravel", false, 0m }
+            },
+            false,
+            TimeSpan.Zero);
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        Assert.Single(result.RowAxis, r => r.IsGrandTotal);
+        Assert.DoesNotContain(result.RowAxis, r => r.Values.SequenceEqual(new[] { "Bikes", "Gravel" }));
+    }
+
+    [Fact]
+    public void Transform_GroupedRollup_TruncationKeepsTheGrandTotalAndStillWarns()
+    {
+        var outputColumns = new List<QueryPlanColumn>
+        {
+            RowColumn("Product", "Category", 0),
+            RowFlag(0),
+            MeasureColumn(0)
+        };
+
+        var plan = Plan(outputColumns, new TotalsFlags(Rows: true, Columns: false, Subtotals: false));
+
+        var rows = new List<IReadOnlyList<object?>> { new object?[] { null, true, 45m } };
+        rows.AddRange(Enumerable.Range(0, 10).Select(i => (IReadOnlyList<object?>)new object?[] { $"Cat{i}", false, (decimal)i }));
+        var raw = new RawQueryResult(new List<string> { "Product[Category]", "[__rowTotal0]", "[m0]" }, rows, false, TimeSpan.Zero);
+
+        var limits = QueryLimits.CreateDefault();
+        limits.MaxVisibleAxisItems = 3;
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, limits);
+
+        // The total leads the axis, so a cap that keeps the first N keeps it -- and the
+        // warning still fires, because rows really were dropped.
+        Assert.Equal(3, result.RowAxis.Count);
+        Assert.True(result.RowAxis[0].IsGrandTotal);
+        Assert.True(result.TruncatedByRowLimit);
+    }
 }
