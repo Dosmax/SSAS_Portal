@@ -349,9 +349,12 @@ rollback validation.
   seconds. TASK-0030 removed the work nobody asked for; this is the work that was asked for,
   and it is still too slow to explore with.
   **Outcome:** a deep hierarchy with subtotals is workable interactively.
-  **Scope:** investigate and choose between executing per expanded branch on demand (query
-  what the user opened, not the whole tree), a parent-child model shape, model-side
-  aggregations, and any other strategy the investigation surfaces. Measure before choosing.
+  **Scope: technical discovery FIRST -- no compiler change until it concludes.** Compare, with
+  measurements rather than argument: loading branches on demand (query what the user opened,
+  not the whole tree); computing subtotals only for expanded branches; several smaller queries
+  instead of one large one; a parent-child model shape; model-side aggregations. Judge each on
+  cost, on what it does to the query lifecycle, and on whether grid and exports can still
+  agree. Only then propose an implementation.
   **Non-goals:** modifying the corporate model as part of the investigation; client-side
   aggregation; removing subtotals the user asked for.
   **Dependencies:** TASK-0030, whose measurements are the baseline.

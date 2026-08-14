@@ -29,9 +29,10 @@ that silently drops per-user security.
 | Model-defined ordering | Done (TASK-0021), PO validation open |
 | Hierarchy-aware nested measure sorting | Done (TASK-0022) |
 | Hierarchy levels reachable at all | Done (TASK-0023 slice A) |
-| Hidden columns off the wire | TASK-0023 slice B |
+| Hidden columns off the wire | Done (TASK-0023 slice B) |
+| Rollup shape follows the totals state | Done (TASK-0030), PO validation open |
 | Kerberos constrained delegation proof | Open — the single largest production risk |
-| Two-identity RLS/OLS proof | Open, blocked on controlled identities |
+| Two-identity RLS/OLS proof | Open, blocked on controlled identities. Also carries the rollup-shape verification transferred from TASK-0030: the grouped and no-grand-total rollups have only ever been proven under an unrestricted identity |
 | SQL persistence provisioning beyond one dev machine | Open |
 | RBAC decision and enforcement | Open — decide scope before building any diagnostics surface |
 | `nanoid` advisory remediation | Open |

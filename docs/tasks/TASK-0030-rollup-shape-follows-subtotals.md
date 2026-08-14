@@ -314,5 +314,14 @@ Met: `Totals.Subtotals` participates in compilation; subtotals off yields only a
 subtotals on is unchanged; totals off yields no rollup; Rows and Columns share one rule; the
 leaf set, its order and the exports are provably unchanged.
 
-Outstanding: the PO's manual pass, and the RLS-restricted verification that needs the
-ADR-010 two-identity environment.
+Outstanding: the PO's manual pass.
+
+The RLS-restricted verification does NOT hold this task open. It is evidence that cannot be
+produced in any environment available today -- it needs two controlled Windows identities in
+different SSAS roles, the ADR-010 blocker -- so it is carried at the production gate rather
+than here, where it would sit indefinitely as an unmet criterion for work that is finished.
+See [../project/ROADMAP.md](../project/ROADMAP.md), Milestone P0.
+
+It is recorded as unexecuted, not as satisfied: the grouped and no-grand-total shapes are
+argued safe from SSAS semantics and from a leaf-set proof taken under an unrestricted
+identity, and that argument stands until someone runs it under a restricted one.

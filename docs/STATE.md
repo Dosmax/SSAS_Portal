@@ -80,6 +80,12 @@ task's own file. Work not tied to a numbered task is in [CHANGELOG.md](CHANGELOG
   `tests/Ssas.IntegrationTests/RlsOlsTwoIdentityProofTests.cs`. Open sub-decision: whether
   same-machine impersonation of two local accounts is a sufficient stand-in, or a
   domain-joined environment is required.
+
+  It now also carries TASK-0030's rollup-shape verification. The grouped and
+  no-grand-total rollups were proven against the real model under an UNRESTRICTED identity,
+  so "a restricted caller's total aggregates only their own visible leaves" is argued from
+  SSAS semantics rather than executed. Unexecuted evidence, not a finished check — and it
+  does not hold TASK-0030 open, because no environment available today can produce it.
 - **RBAC/Diagnostics-role model — designed but not implemented. Scope decision needed.**
   `docs/architecture/SECURITY.md` specifies four roles gating access to generated DAX and
   technical metadata; the codebase has zero role/claims checking. Safe by omission today
