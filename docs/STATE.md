@@ -110,6 +110,11 @@ task's own file. Work not tied to a numbered task is in [CHANGELOG.md](CHANGELOG
   Revisit only if interaction complexity outgrows the current approach.
 - TOPN's tie-break behavior for genuinely tied measure values is a documented, non-blocking
   residual gap (see TASK-0005 "Result").
+- **`QueryLimits.MetadataCacheMinutes` is configured (15) and read by nothing.** There is no
+  cache of any kind, so every query, member search and export re-reads the whole model
+  metadata first: measured at 673-987 ms per request against the corporate model. Found while
+  measuring TASK-0031. Any cache added must be keyed by the effective identity, or it becomes
+  a cross-user metadata leak.
 
 ## Next action
 

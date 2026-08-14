@@ -344,7 +344,12 @@ rollback validation.
   only remedies are model-side (aggregations, a flattened parent-child column) or product-side
   (query on demand per expanded branch). Worth its own investigation once this one lands.
 
-- **TASK-0031 — Make deep hierarchies usable when subtotals ARE wanted.**
+- **TASK-0031 — Make deep hierarchies usable when subtotals ARE wanted.** Discovery COMPLETE,
+  see `docs/tasks/TASK-0031-deep-hierarchy-performance-discovery.md`. It found two
+  application-only wins that precede any lazy-loading decision: the configured metadata cache
+  is not implemented and costs ~700 ms on EVERY request, and serializing the large result
+  costs 9.7 s against SSAS's 11.1 s. Recommendation: do those first, re-measure, then decide.
+  Original entry below.
   **User problem:** with subtotals legitimately on, an 11-level hierarchy still takes 13-20
   seconds. TASK-0030 removed the work nobody asked for; this is the work that was asked for,
   and it is still too slow to explore with.
