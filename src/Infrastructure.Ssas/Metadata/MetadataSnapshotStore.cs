@@ -112,7 +112,9 @@ public sealed class MetadataSnapshotStore
 
     /// <summary>
     /// Always called under <c>_writeGate</c>, and only when the caller is about to add a key
-    /// that is not already present. Leaves room for exactly one more entry.
+    /// that is not already present. Leaves room for AT LEAST one more entry: purging expired
+    /// entries first can free several at once, which is more headroom than asked for and
+    /// never less.
     /// </summary>
     private void EnsureRoomForOneMore()
     {

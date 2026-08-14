@@ -53,8 +53,13 @@ public sealed class MetadataSnapshotStoreTests
         })).ToList();
 
         foreach (var t in threads) t.Start();
-        foreach (var t in threads) t.Join(TimeSpan.FromSeconds(30));
+        var allFinished = threads.All(t => t.Join(TimeSpan.FromSeconds(30)));
 
+        // Join's timeout result is asserted, not discarded. A thread that deadlocks -- say
+        // because someone later puts an await under the write lock -- never adds an entry and
+        // never throws, so both assertions below would still hold and the test would pass
+        // while masking exactly the bug it exists to catch.
+        Assert.True(allFinished, "a writer thread did not finish; the store may deadlock");
         Assert.Empty(errors);
         Assert.True(
             store.Count <= maxEntries,
@@ -81,8 +86,9 @@ public sealed class MetadataSnapshotStoreTests
         })).ToList();
 
         foreach (var t in threads) t.Start();
-        foreach (var t in threads) t.Join(TimeSpan.FromSeconds(30));
+        var allFinished = threads.All(t => t.Join(TimeSpan.FromSeconds(30)));
 
+        Assert.True(allFinished, "a writer thread did not finish; the store may deadlock");
         Assert.True(store.Count <= maxEntries, "ceiling broken: " + store.Count);
 
         var survivors = 0;

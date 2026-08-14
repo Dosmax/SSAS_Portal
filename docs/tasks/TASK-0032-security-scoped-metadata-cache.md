@@ -5,7 +5,7 @@
 > **Related:** [README.md](README.md), [BACKLOG.md](BACKLOG.md), [TASK-0031-deep-hierarchy-performance-discovery.md](TASK-0031-deep-hierarchy-performance-discovery.md), [../architecture/SECURITY.md](../architecture/SECURITY.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Implemented, reviewed, three Medium findings corrected, re-measured. Delta reviews pending.
+Status: Implemented, reviewed twice, all findings closed. Ready for the PO's decision.
 Owner: Unassigned
 Risk: high (a wrong cache key would serve one user another user's authorized object list)
 Classification: P0 -- application-only optimization, no contract or experience change
@@ -174,6 +174,24 @@ against a ceiling of 8.
 **3. RLS and OLS were flattened into one claim.** The first version of this document said a
 revoked object "yields no data", which is right for RLS and wrong for OLS. Corrected in both
 this file and the class comment; the two mechanisms are now stated separately, above.
+
+### Delta reviews of the corrections
+
+Both reviews ran again against the correction commit. The security review found **nothing at
+any severity**, and verified the RLS/OLS prose against `SsasErrorClassifier` and
+`SsasExceptionHandler` rather than taking the text on trust. It also observed something not
+claimed here: skipping the free-space step on a replacement makes the eviction scan run LESS
+often than before, not merely no more often.
+
+The code review found no Critical, High or Medium, and two Low, both fixed:
+
+- `Thread.Join(timeout)` discarded its result, so a deadlocked writer -- one that never adds
+  an entry and never throws -- would have satisfied every assertion and passed. That is the
+  same class of defect as the sequential ceiling test this delta replaced, so it is fixed
+  rather than accepted: the join result is now asserted.
+- The `EnsureRoomForOneMore` comment claimed "exactly one more"; purging expired entries can
+  free several. Corrected to "at least one", which is what the code does and is the safe
+  direction.
 
 The gate-removal race was re-analysed by the second reviewer and needs no correction: the
 worst case is one duplicate read for the same identity, never a cross-identity hit. Accepted
