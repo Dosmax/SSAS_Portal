@@ -32,8 +32,11 @@ TestResults/
 *.user
 *.suo
 
-# Local exports and diagnostics
-exports/
-diagnostics/
+# Local exports and diagnostics -- ANCHORED to the repository root on purpose.
+# Unanchored, "exports/" and "diagnostics/" match a directory of that name at ANY depth, and
+# this solution has four source folders called Exports or Diagnostics. Nine source files were
+# silently untracked as a result, so a clean clone did not build.
+/exports/
+/diagnostics/
 *.trace
 *.dmp
