@@ -53,6 +53,17 @@ public sealed class SsasQueryResultTransformer : IQueryResultTransformer
         var rowGroupBy = plan.OutputColumns.Where(c => c.Role == QueryPlanColumnRole.RowGroupBy).OrderBy(c => c.AxisFieldIndex).ToList();
         var columnGroupBy = plan.OutputColumns.Where(c => c.Role == QueryPlanColumnRole.ColumnGroupBy).OrderBy(c => c.AxisFieldIndex).ToList();
         var measureColumns = plan.OutputColumns.Where(c => c.Role == QueryPlanColumnRole.Measure).OrderBy(c => c.AxisFieldIndex).ToList();
+        // TASK-0030: the flags mean different things in the two rollup shapes, so the mode is
+        // read once here from the same helper the compiler used to emit them.
+        var rowRollupMode = AxisRollup.ModeFor(
+            plan.OutputColumns.Count(c => c.Role == QueryPlanColumnRole.RowGroupBy),
+            plan.Totals.Rows,
+            plan.Totals.Subtotals);
+        var columnRollupMode = AxisRollup.ModeFor(
+            plan.OutputColumns.Count(c => c.Role == QueryPlanColumnRole.ColumnGroupBy),
+            plan.Totals.Columns,
+            plan.Totals.Subtotals);
+
         var rowTotalFlags = plan.OutputColumns.Where(c => c.Role == QueryPlanColumnRole.RowTotalFlag).OrderBy(c => c.AxisFieldIndex).ToList();
         var columnTotalFlags = plan.OutputColumns.Where(c => c.Role == QueryPlanColumnRole.ColumnTotalFlag).OrderBy(c => c.AxisFieldIndex).ToList();
 
@@ -64,8 +75,8 @@ public sealed class SsasQueryResultTransformer : IQueryResultTransformer
 
         foreach (var row in rawResult.Rows)
         {
-            var rowEntry = BuildAxisEntry(row, columnOrdinal, rowGroupBy, rowTotalFlags);
-            var columnEntry = BuildAxisEntry(row, columnOrdinal, columnGroupBy, columnTotalFlags);
+            var rowEntry = BuildAxisEntry(row, columnOrdinal, rowGroupBy, rowTotalFlags, rowRollupMode);
+            var columnEntry = BuildAxisEntry(row, columnOrdinal, columnGroupBy, columnTotalFlags, columnRollupMode);
 
             if (!rowIndexByKey.ContainsKey(rowEntry.Key))
             {
@@ -395,7 +406,8 @@ public sealed class SsasQueryResultTransformer : IQueryResultTransformer
         IReadOnlyList<object?> row,
         Dictionary<string, int> columnOrdinal,
         IReadOnlyList<QueryPlanColumn> groupByColumns,
-        IReadOnlyList<QueryPlanColumn> totalFlagColumns)
+        IReadOnlyList<QueryPlanColumn> totalFlagColumns,
+        AxisRollupMode rollupMode)
     {
         var values = new string?[groupByColumns.Count];
         for (var i = 0; i < groupByColumns.Count; i++)
@@ -416,8 +428,33 @@ public sealed class SsasQueryResultTransformer : IQueryResultTransformer
             flags[i] = row[columnOrdinal[totalFlagColumns[i].ReaderName]] is true;
         }
 
-        var isSubtotal = flags.Any(f => f);
-        var isGrandTotal = flags.Length > 0 && flags.All(f => f);
+        bool isSubtotal;
+        bool isGrandTotal;
+
+        if (rollupMode == AxisRollupMode.Grouped)
+        {
+            // TASK-0030. One flag covers the WHOLE axis here, so "every field rolled up" is
+            // "that one flag is true" -- reading it as All() over an array sized to the field
+            // count would find the other N-1 entries still false and classify the grand total
+            // as an intermediate subtotal. FilterSubtotalLevel would then drop the only total
+            // row there is, silently, and the result would look exactly like a query with no
+            // totals at all. That is precisely what the first measurement of this shape did.
+            isGrandTotal = totalFlagColumns.Count > 0 && flags[0];
+            isSubtotal = isGrandTotal;
+
+            // The row IS rolled up in every field, whatever the flag array's shape suggests:
+            // downstream code reads these per-field flags to decide indentation and drill
+            // affordances, so they must describe the row, not the wire format.
+            if (isGrandTotal)
+            {
+                Array.Fill(flags, true);
+            }
+        }
+        else
+        {
+            isSubtotal = flags.Any(f => f);
+            isGrandTotal = flags.Length > 0 && flags.All(f => f);
+        }
 
         var key = string.Join(KeyFieldSeparator, values.Select(v => v ?? " "))
             + KeyFlagSeparator

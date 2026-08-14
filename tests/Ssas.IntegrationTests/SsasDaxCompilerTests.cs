@@ -1057,5 +1057,162 @@ public sealed class SsasDaxCompilerTests
             IndexOfKey(plan.Dax, "[__sortKey0] ASC") < IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC"),
             "the column axis orders by the model key exactly like rows");
     }
-}
 
+    // --- TASK-0030: the rollup shape follows Totals.Subtotals ------------------------
+    //
+    // The compiler used to branch on Totals.Rows/Totals.Columns alone and always roll up
+    // every level, so SSAS computed N+1 granularities and the transformer discarded the ones
+    // the user had switched off. Measured on the corporate model: 19,085 rows of which 16,148
+    // were rollups nobody would see, 11-15s against 2.7s for the same detail.
+    //
+    // Every test below fails on that implementation.
+
+    private static ResolvedFieldItem CountryColumn(int index = 0) =>
+        new(ResolvedAxis.Columns, index, "column::Geography::Country", AnalysisObjectKind.Column, "Geography", "Country", "string", null);
+
+    private static ResolvedFieldItem CityColumn(int index = 1) =>
+        new(ResolvedAxis.Columns, index, "column::Geography::City", AnalysisObjectKind.Column, "Geography", "City", "string", null);
+
+    [Fact]
+    public void Compile_GrandTotalWithoutSubtotals_RollsTheWholeAxisUpAsOneGroup()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(Rows: true, Columns: false, Subtotals: false));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains(
+            "ROLLUPADDISSUBTOTAL(ROLLUPGROUP('Product Category'[Product Category Name], 'Product Subcategory'[Product Subcategory Name]), \"__rowTotal0\")",
+            plan.Dax);
+
+        // One flag for the axis, not one per level: the deeper granularities are not being
+        // requested at all, so there is nothing for a second flag to describe.
+        Assert.DoesNotContain("__rowTotal1", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_GrandTotalWithSubtotals_KeepsThePerLevelRollup()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(Rows: true, Columns: false, Subtotals: true));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains(
+            "ROLLUPADDISSUBTOTAL('Product Category'[Product Category Name], \"__rowTotal0\", 'Product Subcategory'[Product Subcategory Name], \"__rowTotal1\")",
+            plan.Dax);
+        Assert.DoesNotContain("ROLLUPGROUP", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_NoTotals_RollsNothingUp()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(Rows: false, Columns: false, Subtotals: false));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.DoesNotContain("ROLLUP", plan.Dax);
+        Assert.DoesNotContain("__rowTotal", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_SubtotalsWithoutAGrandTotal_StillRollsNothingUp()
+    {
+        // The UI can express this state and the product has never defined it (TASK-0030
+        // reports it rather than guessing). Today it produces no rollup, and this pins that
+        // behavior so a future decision is a deliberate change, not an accident.
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(Rows: false, Columns: false, Subtotals: true));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.DoesNotContain("ROLLUP", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_ColumnsAxis_FollowsTheSameRuleAsRows()
+    {
+        var analysis = Analysis(
+            columns: new List<ResolvedFieldItem> { CountryColumn(0), CityColumn(1) },
+            totals: new TotalsFlags(Rows: false, Columns: true, Subtotals: false));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains(
+            "ROLLUPADDISSUBTOTAL(ROLLUPGROUP('Geography'[Country], 'Geography'[City]), \"__colTotal0\")",
+            plan.Dax);
+        Assert.DoesNotContain("__colTotal1", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_BothAxesAtOnce_GroupsEachIndependently()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            columns: new List<ResolvedFieldItem> { CountryColumn(0), CityColumn(1) },
+            totals: new TotalsFlags(Rows: true, Columns: true, Subtotals: false));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains("ROLLUPGROUP('Product Category'[Product Category Name], 'Product Subcategory'[Product Subcategory Name])", plan.Dax);
+        Assert.Contains("ROLLUPGROUP('Geography'[Country], 'Geography'[City])", plan.Dax);
+        Assert.DoesNotContain("__rowTotal1", plan.Dax);
+        Assert.DoesNotContain("__colTotal1", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_OneFieldWithoutSubtotals_IsUnchanged_BecauseItsOnlyRollupIsTheGrandTotal()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0) },
+            totals: new TotalsFlags(Rows: true, Columns: false, Subtotals: false));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // No ROLLUPGROUP wrapper for a single column: grouping one thing is the thing itself,
+        // and the emitted DAX stays byte-identical to what a per-level rollup would produce.
+        Assert.Contains("ROLLUPADDISSUBTOTAL('Product Category'[Product Category Name], \"__rowTotal0\")", plan.Dax);
+        Assert.DoesNotContain("ROLLUPGROUP", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_GroupedRollup_OrdersTheGrandTotalAheadOfEveryDetailRow()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(Rows: true, Columns: false, Subtotals: false));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // One structural key, first, DESC -- the grand total's flag is TRUE and sorts ahead.
+        // A second flag key would reference a column the query no longer returns.
+        Assert.Contains("ORDER BY [__rowTotal0] DESC", plan.Dax);
+        Assert.DoesNotContain("[__rowTotal1] DESC", plan.Dax);
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__rowTotal0] DESC") < IndexOfKey(plan.Dax, "'Product Category'[Product Category Name] ASC"),
+            "the grand total must precede the details it summarizes");
+    }
+
+    [Fact]
+    public void Compile_GroupedRollup_StillEmitsOneFlagOutputColumnPerAxis()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            columns: new List<ResolvedFieldItem> { CountryColumn(0), CityColumn(1) },
+            totals: new TotalsFlags(Rows: true, Columns: true, Subtotals: false));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // The plan's own column list must match the query, or the reader lookup throws on a
+        // column the result does not carry.
+        Assert.Single(plan.OutputColumns, c => c.Role == QueryPlanColumnRole.RowTotalFlag);
+        Assert.Single(plan.OutputColumns, c => c.Role == QueryPlanColumnRole.ColumnTotalFlag);
+        Assert.Equal(2, plan.OutputColumns.Count(c => c.Role == QueryPlanColumnRole.RowGroupBy));
+        Assert.Equal(2, plan.OutputColumns.Count(c => c.Role == QueryPlanColumnRole.ColumnGroupBy));
+    }
+}

@@ -290,7 +290,11 @@ rollback validation.
   **Tests:** authorization tests; truncation tests; a reconciliation test.
   **Manual:** drill a cell, export the detail, reconcile the total.
 
-- **TASK-0030 — Stop asking SSAS for subtotals nobody asked for.**
+- ~~**TASK-0030 — Stop asking SSAS for subtotals nobody asked for.**~~ Implemented and
+  verified against the real model; see `docs/tasks/TASK-0030-rollup-shape-follows-subtotals.md`.
+  Original entry kept below for its measurements.
+
+  Stop asking SSAS for subtotals nobody asked for.
   **User problem:** an 11-level hierarchy with 3 measures and one context filter takes 13-15
   seconds, and roughly 10 of those seconds buy nothing. Turning "Show subtotals" OFF does not
   make it faster, because it does not change the query at all.
@@ -339,6 +343,27 @@ rollback validation.
   seconds is poor. That is SSAS computing twelve granularities over three measures, and the
   only remedies are model-side (aggregations, a flattened parent-child column) or product-side
   (query on demand per expanded branch). Worth its own investigation once this one lands.
+
+- **TASK-0031 — Make deep hierarchies usable when subtotals ARE wanted.**
+  **User problem:** with subtotals legitimately on, an 11-level hierarchy still takes 13-20
+  seconds. TASK-0030 removed the work nobody asked for; this is the work that was asked for,
+  and it is still too slow to explore with.
+  **Outcome:** a deep hierarchy with subtotals is workable interactively.
+  **Scope:** investigate and choose between executing per expanded branch on demand (query
+  what the user opened, not the whole tree), a parent-child model shape, model-side
+  aggregations, and any other strategy the investigation surfaces. Measure before choosing.
+  **Non-goals:** modifying the corporate model as part of the investigation; client-side
+  aggregation; removing subtotals the user asked for.
+  **Dependencies:** TASK-0030, whose measurements are the baseline.
+  **Risk:** high if it changes the query lifecycle; a per-branch strategy changes when
+  queries run, which touches Auto-run, undo/redo, drill state and export consistency.
+  **Impact:** potentially compiler, executor, transformer, drill state and exports.
+  **Security:** any per-branch query must authorize its branch the same way a full query
+  does; a branch identifier must never widen the authorized field set.
+  **Acceptance:** an 11-level hierarchy with subtotals is explorable without a wait the user
+  would call broken, and grid and exports still agree.
+  **Tests:** whatever the chosen strategy needs, plus a benchmark against TASK-0030's numbers.
+  **Manual:** the same Responsibility analysis the PO reported, with subtotals on.
 
 ## User-requested features (beyond original backlog)
 

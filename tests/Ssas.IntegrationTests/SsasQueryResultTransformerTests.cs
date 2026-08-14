@@ -624,4 +624,213 @@ public sealed class SsasQueryResultTransformerTests
 
         Assert.Contains(result.Warnings, w => w.Contains("Source rows", StringComparison.OrdinalIgnoreCase));
     }
+
+    // --- TASK-0030: reading back a GROUPED rollup ------------------------------------
+    //
+    // A grouped rollup carries ONE flag for the whole axis. Read with the per-level rule
+    // (All() over an array sized to the field count), the grand total's remaining N-1
+    // entries are false, so it is classified as an intermediate subtotal and then dropped by
+    // the very filter that exists to hide intermediate subtotals. The total disappears and
+    // the result is indistinguishable from a query with no totals at all -- which is exactly
+    // what the first measurement of this shape produced, and why "the row counts matched" was
+    // not proof of anything.
+
+    private static QueryPlanColumn ColumnFlag(int index) =>
+        new(SsasStudio.Domain.Query.Naming.AliasReaderName(SsasStudio.Domain.Query.Naming.ColumnTotalFlagAlias(index)), QueryPlanColumnRole.ColumnTotalFlag, null, null, "boolean", null, index);
+
+    /// <summary>
+    /// Two row fields, one grouped flag: detail rows plus the single all-blank grand total,
+    /// which is what ROLLUPADDISSUBTOTAL(ROLLUPGROUP(a, b), "__rowTotal0") returns.
+    /// </summary>
+    private static (QueryPlan Plan, RawQueryResult Raw) GroupedRowsFixture()
+    {
+        var outputColumns = new List<QueryPlanColumn>
+        {
+            RowColumn("Product", "Category", 0),
+            RowColumn("Product", "Subcategory", 1),
+            RowFlag(0),
+            MeasureColumn(0)
+        };
+
+        var plan = Plan(outputColumns, new TotalsFlags(Rows: true, Columns: false, Subtotals: false));
+
+        var raw = new RawQueryResult(
+            new List<string> { "Product[Category]", "Product[Subcategory]", "[__rowTotal0]", "[m0]" },
+            new List<IReadOnlyList<object?>>
+            {
+                new object?[] { null, null, true, 300m },
+                new object?[] { "Bikes", "Road", false, 100m },
+                new object?[] { "Bikes", "Mountain", false, 120m },
+                new object?[] { "Clothing", "Gloves", false, 80m }
+            },
+            false,
+            TimeSpan.FromMilliseconds(10));
+
+        return (plan, raw);
+    }
+
+    [Fact]
+    public void Transform_GroupedRollup_KeepsTheGrandTotal()
+    {
+        var (plan, raw) = GroupedRowsFixture();
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        var grandTotals = result.RowAxis.Where(r => r.IsGrandTotal).ToList();
+        Assert.Single(grandTotals);
+        Assert.Equal(4, result.RowAxis.Count);
+    }
+
+    [Fact]
+    public void Transform_GroupedRollup_PutsTheGrandTotalFirstAndCarriesItsValue()
+    {
+        var (plan, raw) = GroupedRowsFixture();
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        Assert.True(result.RowAxis[0].IsGrandTotal);
+        Assert.Equal(300m, result.Cells[0][0][0].Raw);
+    }
+
+    [Fact]
+    public void Transform_GroupedRollup_ReportsTheGrandTotalAsRolledUpInEveryField()
+    {
+        // The per-field flags drive indentation and drill affordances downstream, so they
+        // must describe the ROW, not the wire format that happened to carry one flag.
+        var (plan, raw) = GroupedRowsFixture();
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        var total = result.RowAxis.Single(r => r.IsGrandTotal);
+        Assert.Equal(new[] { true, true }, total.FieldIsRolledUp);
+    }
+
+    [Fact]
+    public void Transform_GroupedRollup_LeavesEveryDetailRowUntouched()
+    {
+        var (plan, raw) = GroupedRowsFixture();
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        var details = result.RowAxis.Where(r => !r.IsGrandTotal).ToList();
+        Assert.Equal(3, details.Count);
+        Assert.All(details, d => Assert.False(d.IsSubtotal));
+        Assert.Equal(
+            new[] { "Bikes|Road", "Bikes|Mountain", "Clothing|Gloves" },
+            details.Select(d => string.Join("|", d.Values)).ToArray());
+    }
+
+    [Fact]
+    public void Transform_GroupedRollup_ProducesNoIntermediateSubtotal()
+    {
+        var (plan, raw) = GroupedRowsFixture();
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        Assert.DoesNotContain(result.RowAxis, r => r.IsSubtotal && !r.IsGrandTotal);
+    }
+
+    [Fact]
+    public void Transform_PerLevelRollup_IsUnchangedByTheGroupedPath()
+    {
+        // Subtotals ON: the old reading rule still applies, flag per field, and an
+        // intermediate subtotal is still an intermediate subtotal.
+        var outputColumns = new List<QueryPlanColumn>
+        {
+            RowColumn("Product", "Category", 0),
+            RowColumn("Product", "Subcategory", 1),
+            RowFlag(0),
+            RowFlag(1),
+            MeasureColumn(0)
+        };
+
+        var plan = Plan(outputColumns, new TotalsFlags(Rows: true, Columns: false, Subtotals: true));
+
+        var raw = new RawQueryResult(
+            new List<string> { "Product[Category]", "Product[Subcategory]", "[__rowTotal0]", "[__rowTotal1]", "[m0]" },
+            new List<IReadOnlyList<object?>>
+            {
+                new object?[] { null, null, true, true, 300m },
+                new object?[] { "Bikes", null, false, true, 220m },
+                new object?[] { "Bikes", "Road", false, false, 100m },
+                new object?[] { "Bikes", "Mountain", false, false, 120m }
+            },
+            false,
+            TimeSpan.FromMilliseconds(10));
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        Assert.Single(result.RowAxis, r => r.IsGrandTotal);
+        Assert.Single(result.RowAxis, r => r.IsSubtotal && !r.IsGrandTotal);
+        Assert.Equal(4, result.RowAxis.Count);
+    }
+
+    [Fact]
+    public void Transform_GroupedRollupOnColumns_BehavesLikeRows()
+    {
+        var outputColumns = new List<QueryPlanColumn>
+        {
+            ColumnColumn("Geography", "Country", 0),
+            ColumnColumn("Geography", "City", 1),
+            ColumnFlag(0),
+            MeasureColumn(0)
+        };
+
+        var plan = Plan(outputColumns, new TotalsFlags(Rows: false, Columns: true, Subtotals: false));
+
+        var raw = new RawQueryResult(
+            new List<string> { "Geography[Country]", "Geography[City]", "[__colTotal0]", "[m0]" },
+            new List<IReadOnlyList<object?>>
+            {
+                new object?[] { null, null, true, 300m },
+                new object?[] { "Canada", "Vancouver", false, 180m },
+                new object?[] { "Canada", "Toronto", false, 120m }
+            },
+            false,
+            TimeSpan.FromMilliseconds(10));
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        Assert.Single(result.ColumnAxis, c => c.IsGrandTotal);
+        Assert.Equal(3, result.ColumnAxis.Count);
+        Assert.DoesNotContain(result.ColumnAxis, c => c.IsSubtotal && !c.IsGrandTotal);
+    }
+
+    [Fact]
+    public void Transform_GroupedRollupOnBothAxes_KeepsBothGrandTotals()
+    {
+        var outputColumns = new List<QueryPlanColumn>
+        {
+            RowColumn("Product", "Category", 0),
+            RowColumn("Product", "Subcategory", 1),
+            ColumnColumn("Geography", "Country", 0),
+            ColumnColumn("Geography", "City", 1),
+            RowFlag(0),
+            ColumnFlag(0),
+            MeasureColumn(0)
+        };
+
+        var plan = Plan(outputColumns, new TotalsFlags(Rows: true, Columns: true, Subtotals: false));
+
+        var raw = new RawQueryResult(
+            new List<string>
+            {
+                "Product[Category]", "Product[Subcategory]", "Geography[Country]", "Geography[City]",
+                "[__rowTotal0]", "[__colTotal0]", "[m0]"
+            },
+            new List<IReadOnlyList<object?>>
+            {
+                new object?[] { null, null, null, null, true, true, 300m },
+                new object?[] { null, null, "Canada", "Vancouver", true, false, 180m },
+                new object?[] { "Bikes", "Road", null, null, false, true, 100m },
+                new object?[] { "Bikes", "Road", "Canada", "Vancouver", false, false, 100m }
+            },
+            false,
+            TimeSpan.FromMilliseconds(10));
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        Assert.Single(result.RowAxis, r => r.IsGrandTotal);
+        Assert.Single(result.ColumnAxis, c => c.IsGrandTotal);
+    }
 }

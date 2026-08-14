@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using SsasStudio.Domain.Metadata;
 using SsasStudio.Domain.Query;
+using SsasStudio.Infrastructure.Ssas.Query;
 
 namespace SsasStudio.Infrastructure.Ssas.Dax;
 
@@ -45,8 +46,8 @@ public sealed class SsasDaxCompiler : IDaxCompiler
         var outputColumns = new List<QueryPlanColumn>();
         var args = new List<string>();
 
-        AppendAxis(analysis.Rows, analysis.Totals.Rows, isRow: true, args, outputColumns);
-        AppendAxis(analysis.Columns, analysis.Totals.Columns, isRow: false, args, outputColumns);
+        AppendAxis(analysis.Rows, RowRollupMode(analysis), isRow: true, args, outputColumns);
+        AppendAxis(analysis.Columns, ColumnRollupMode(analysis), isRow: false, args, outputColumns);
 
         var filterExpressions = analysis.Filters
             .Where(f => f.Values.Count > 0)
@@ -93,9 +94,21 @@ public sealed class SsasDaxCompiler : IDaxCompiler
         return new QueryPlan(metadata.ModelId, dax, outputColumns, analysis.Totals, analysis.Suppression, Array.Empty<string>(), fingerprint, estimatedShape);
     }
 
+    internal static AxisRollupMode RowRollupMode(ValidatedAnalysis analysis) =>
+        AxisRollup.ModeFor(analysis.Rows.Count, analysis.Totals.Rows, analysis.Totals.Subtotals);
+
+    internal static AxisRollupMode ColumnRollupMode(ValidatedAnalysis analysis) =>
+        AxisRollup.ModeFor(analysis.Columns.Count, analysis.Totals.Columns, analysis.Totals.Subtotals);
+
+    /// <summary>
+    /// TASK-0030: the rollup shape follows <see cref="AxisRollup.ModeFor"/>, which reads the
+    /// SUBTOTALS flag as well as the axis's own totals flag. Asking for every level's rollup
+    /// when the user wants only a grand total makes SSAS compute N+1 granularities so the
+    /// transformer can throw N-1 of them away.
+    /// </summary>
     private static void AppendAxis(
         IReadOnlyList<ResolvedFieldItem> fields,
-        bool totalsRequested,
+        AxisRollupMode mode,
         bool isRow,
         List<string> args,
         List<QueryPlanColumn> outputColumns)
@@ -119,20 +132,16 @@ public sealed class SsasDaxCompiler : IDaxCompiler
                 i));
         }
 
-        if (!totalsRequested)
+        if (mode == AxisRollupMode.None)
         {
             args.AddRange(fields.Select(f => DaxIdentifierQuoting.QuoteColumn(f.TableName, f.MemberName)));
             return;
         }
 
-        var parts = new List<string>();
-        for (var i = 0; i < fields.Count; i++)
+        var flagCount = AxisRollup.FlagCountFor(mode, fields.Count);
+        for (var i = 0; i < flagCount; i++)
         {
-            var field = fields[i];
             var alias = isRow ? Naming.RowTotalFlagAlias(i) : Naming.ColumnTotalFlagAlias(i);
-            parts.Add(DaxIdentifierQuoting.QuoteColumn(field.TableName, field.MemberName));
-            parts.Add($"\"{alias}\"");
-
             outputColumns.Add(new QueryPlanColumn(
                 Naming.AliasReaderName(alias),
                 isRow ? QueryPlanColumnRole.RowTotalFlag : QueryPlanColumnRole.ColumnTotalFlag,
@@ -141,6 +150,28 @@ public sealed class SsasDaxCompiler : IDaxCompiler
                 "boolean",
                 null,
                 i));
+        }
+
+        var columnRefs = fields.Select(f => DaxIdentifierQuoting.QuoteColumn(f.TableName, f.MemberName)).ToList();
+
+        if (mode == AxisRollupMode.Grouped)
+        {
+            // ROLLUPGROUP makes the whole axis ONE rollup group: detail rows plus a single
+            // all-blank grand-total row, instead of one granularity per level.
+            var flag = isRow ? Naming.RowTotalFlagAlias(0) : Naming.ColumnTotalFlagAlias(0);
+            var grouped = fields.Count == 1
+                ? columnRefs[0]
+                : $"ROLLUPGROUP({string.Join(", ", columnRefs)})";
+            args.Add($"ROLLUPADDISSUBTOTAL({grouped}, \"{flag}\")");
+            return;
+        }
+
+        var parts = new List<string>();
+        for (var i = 0; i < fields.Count; i++)
+        {
+            var alias = isRow ? Naming.RowTotalFlagAlias(i) : Naming.ColumnTotalFlagAlias(i);
+            parts.Add(columnRefs[i]);
+            parts.Add($"\"{alias}\"");
         }
 
         args.Add($"ROLLUPADDISSUBTOTAL({string.Join(", ", parts)})");
@@ -178,7 +209,7 @@ public sealed class SsasDaxCompiler : IDaxCompiler
         var otherFields = axis == ResolvedAxis.Rows ? analysis.Columns : analysis.Rows;
         var explicitSorts = (analysis.Sorts ?? Array.Empty<ResolvedSortItem>()).Where(s => s.Target == axis).ToList();
         var isRow = axis == ResolvedAxis.Rows;
-        var totalsRequested = isRow ? analysis.Totals.Rows : analysis.Totals.Columns;
+        var rollupMode = isRow ? RowRollupMode(analysis) : ColumnRollupMode(analysis);
 
         var keys = new List<OrderKey>();
         var coveredLabelFields = new HashSet<(string TableName, string MemberName)>();
@@ -199,14 +230,26 @@ public sealed class SsasDaxCompiler : IDaxCompiler
         //     LAST under DESC -- so a label sort DESC would put each subtotal *after* its
         //     own detail rows. Covered by SsasDaxCompilerTests'
         //     "label DESC keeps the subtotal ahead of its own detail rows".
+        //
+        // TASK-0030: a GROUPED rollup has one flag for the whole axis, not one per field, so
+        // only the outermost field carries it. That is the correct position for it too --
+        // the single grand-total row must precede every detail row, and nothing else needs
+        // separating, because a grouped rollup produces no intermediate granularity that
+        // could tie with a detail row.
         OrderKey? SubtotalFlagKey(int fieldIndex)
         {
-            if (!totalsRequested)
+            if (rollupMode == AxisRollupMode.None)
             {
                 return null;
             }
 
-            var alias = isRow ? Naming.RowTotalFlagAlias(fieldIndex) : Naming.ColumnTotalFlagAlias(fieldIndex);
+            if (rollupMode == AxisRollupMode.Grouped && fieldIndex > 0)
+            {
+                return null;
+            }
+
+            var flagIndex = rollupMode == AxisRollupMode.Grouped ? 0 : fieldIndex;
+            var alias = isRow ? Naming.RowTotalFlagAlias(flagIndex) : Naming.ColumnTotalFlagAlias(flagIndex);
             return new OrderKey(Naming.AliasReaderName(alias), "DESC");
         }
 
