@@ -32,6 +32,13 @@ public sealed class SsasQueryResultTransformer : IQueryResultTransformer
     // to carry the same (null-masked) values.
     private const char KeyFlagSeparator = '\u0002';
 
+    // Stands in for a genuinely null member value inside a composed key, so a real NULL
+    // and the literal text of another member can never produce the same key. Written as an
+    // escape rather than typed literally: the raw control character it replaces made this
+    // file read as BINARY to grep, git diff and every review tool, which is how it sat here
+    // unread. Same character, same behaviour -- only now it is visible.
+    private const string NullValueSentinel = "\0";
+
     // FieldIsRolledUp is positional, one entry per axis field (same order/length as
     // Values): true exactly where SSAS rolled that field up to a subtotal/grand-total
     // level for this entry (ROLLUPADDISSUBTOTAL's own per-level ISSUBTOTAL flag column),
@@ -456,7 +463,7 @@ public sealed class SsasQueryResultTransformer : IQueryResultTransformer
             isGrandTotal = flags.Length > 0 && flags.All(f => f);
         }
 
-        var key = string.Join(KeyFieldSeparator, values.Select(v => v ?? " "))
+        var key = string.Join(KeyFieldSeparator, values.Select(v => v ?? NullValueSentinel))
             + KeyFlagSeparator
             + string.Join(',', flags);
 
