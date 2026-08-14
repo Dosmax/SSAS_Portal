@@ -57,7 +57,19 @@ builder.Services.Configure<SqlPersistenceOptions>(
     builder.Configuration.GetSection(SqlPersistenceOptions.SectionName));
 
 builder.Services.AddSingleton<IConnectionCatalog, ConfigurationConnectionCatalog>();
-builder.Services.AddScoped<ISsasMetadataService, AdomdSsasMetadataService>();
+// TASK-0032: the security-scoped metadata cache QueryLimits.MetadataCacheMinutes always
+// described and nothing implemented. The real reader is registered under its own type and
+// the cache decorates it, so every consumer -- GET /metadata, validation, query planning,
+// member browsing and export -- goes through one cache rather than each remembering to.
+// The store is a singleton -- it has to outlive the scoped reader it decorates, which is the
+// whole point -- and bounds itself by DISTINCT principal/catalog pairs.
+builder.Services.AddSingleton<MetadataSnapshotStore>();
+builder.Services.AddScoped<AdomdSsasMetadataService>();
+builder.Services.AddScoped<ISsasMetadataService>(sp => new CachingSsasMetadataService(
+    sp.GetRequiredService<AdomdSsasMetadataService>(),
+    sp.GetRequiredService<MetadataSnapshotStore>(),
+    sp.GetRequiredService<IOptions<QueryLimits>>(),
+    sp.GetRequiredService<ILogger<CachingSsasMetadataService>>()));
 builder.Services.AddScoped<ISsasReferenceQueryService, AdomdReferenceQueryService>();
 
 // Query engine and crosstab pipeline (TASK-0003): validator + compiler + executor +

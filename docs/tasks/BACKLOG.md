@@ -344,6 +344,20 @@ rollback validation.
   only remedies are model-side (aggregations, a flattened parent-child column) or product-side
   (query on demand per expanded branch). Worth its own investigation once this one lands.
 
+- **TASK-0032 — Security-scoped metadata cache.** DONE, see
+  `docs/tasks/TASK-0032-security-scoped-metadata-cache.md`. The setting existed and did
+  nothing; every request re-read the whole model. App-side cost per query fell from 700 ms to
+  48 ms at 341 rows and from 2,098 ms to 94 ms at 2,938 rows.
+
+- **TASK-0033 — Result pipeline profiling and optimization.** NEXT. TASK-0032's measurements
+  sharpened the target: with metadata cached, 2,938 rows cost 94 ms of app time while 19,085
+  rows still cost ~12,000 ms. Six and a half times the rows, a hundred and thirty times the
+  cost -- the path is super-linear, and calling it "serialization" was a guess. Instrument the
+  stages separately (metadata, validation/planning, SSAS, transformation, display formatting,
+  JSON serialization, response write) before choosing any optimization, and measure the
+  browser side too. No public contract change without payload before/after, compatibility,
+  migration, frontend and export impact, and a measured gain.
+
 - **TASK-0031 — Make deep hierarchies usable when subtotals ARE wanted.** Discovery COMPLETE,
   see `docs/tasks/TASK-0031-deep-hierarchy-performance-discovery.md`. It found two
   application-only wins that precede any lazy-loading decision: the configured metadata cache

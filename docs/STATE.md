@@ -110,11 +110,11 @@ task's own file. Work not tied to a numbered task is in [CHANGELOG.md](CHANGELOG
   Revisit only if interaction complexity outgrows the current approach.
 - TOPN's tie-break behavior for genuinely tied measure values is a documented, non-blocking
   residual gap (see TASK-0005 "Result").
-- **`QueryLimits.MetadataCacheMinutes` is configured (15) and read by nothing.** There is no
-  cache of any kind, so every query, member search and export re-reads the whole model
-  metadata first: measured at 673-987 ms per request against the corporate model. Found while
-  measuring TASK-0031. Any cache added must be keyed by the effective identity, or it becomes
-  a cross-user metadata leak.
+- **Metadata is cached per principal and catalog since TASK-0032**, with absolute expiry and
+  `MetadataCacheMinutes = 0` to disable. Cache hits are 7-18 ms against 657-2,665 ms for a
+  read. Known and accepted: an SSAS authorization change can take up to the TTL to disappear
+  from the Model Explorer's offered objects. It never affects what SSAS returns -- queries
+  still execute under the caller's identity and OLS stays authoritative.
 
 ## Next action
 
