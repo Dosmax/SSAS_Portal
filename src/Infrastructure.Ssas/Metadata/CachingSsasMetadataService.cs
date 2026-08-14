@@ -28,10 +28,26 @@ namespace SsasStudio.Infrastructure.Ssas.Metadata;
 /// REVOCATION WINDOW, stated plainly because it is a real weakening: when a user's SSAS
 /// permissions change -- a role removed, an object hidden by OLS -- this cache can keep
 /// serving the previous metadata for up to the configured TTL. It affects what the Model
-/// Explorer OFFERS, not what SSAS returns: every query is still executed by SSAS under the
-/// caller's own identity, so a revoked object yields no data even if a stale snapshot still
-/// lists it. Set <c>MetadataCacheMinutes</c> to 0 to disable caching entirely and restore
-/// read-through behavior.
+/// Explorer OFFERS, never what SSAS returns: every query is still executed by SSAS under the
+/// caller's own identity.
+///
+/// What the user actually gets differs by mechanism, and the two are worth telling apart
+/// because they look nothing alike in a support call:
+///
+/// - RLS revoked or restricted: the object still exists in the caller's schema, the query
+///   SUCCEEDS, and it can return zero rows.
+/// - OLS removed the object from the schema: a query built from a stale snapshot normally
+///   FAILS at the server, because the object it names is not there for this caller. The error
+///   is classified and sanitized on the way out (<c>SsasErrorClassifier</c>,
+///   <c>SsasExceptionHandler</c>) and stays generic -- the raw provider message never reaches
+///   the caller -- so a stale snapshot cannot be turned into an existence oracle.
+///
+/// In neither case is data returned outside the caller's authorization. What can outlive the
+/// change is the OFFERED metadata: previously visible objects may stay listed until the
+/// absolute TTL expires.
+///
+/// Set <c>MetadataCacheMinutes</c> to 0 to disable caching entirely and restore read-through
+/// behavior.
 /// </summary>
 public sealed class CachingSsasMetadataService : ISsasMetadataService
 {

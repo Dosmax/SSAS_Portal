@@ -5,7 +5,7 @@
 > **Related:** [README.md](README.md), [BACKLOG.md](BACKLOG.md), [TASK-0031-deep-hierarchy-performance-discovery.md](TASK-0031-deep-hierarchy-performance-discovery.md), [../architecture/SECURITY.md](../architecture/SECURITY.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Implemented and measured. Reviews pending.
+Status: Implemented, reviewed, three Medium findings corrected, re-measured. Delta reviews pending.
 Owner: Unassigned
 Risk: high (a wrong cache key would serve one user another user's authorized object list)
 Classification: P0 -- application-only optimization, no contract or experience change
@@ -63,27 +63,55 @@ What that does and does not mean:
 
 - It affects what the Model Explorer **offers**. A revoked object can still be listed.
 - It does **not** affect what SSAS returns. Every query is still executed by SSAS under the
-  caller's own identity, so selecting a revoked object yields no data, and OLS remains
-  authoritative exactly as before.
+  caller's own identity, and OLS remains authoritative exactly as before.
+
+What the user actually experiences differs by mechanism, and the first version of this
+document flattened the two into "yields no data", which is wrong for the OLS case. The
+independent security review caught it:
+
+- **RLS revoked or restricted.** The object still exists in the caller's schema. The query
+  **succeeds** and can return **zero rows**.
+- **OLS removed the object from the schema.** A query built from a stale snapshot **normally
+  fails at the server**, because the object it names is not there for this caller. The error
+  is classified and sanitized before it leaves (`SsasErrorClassifier`,
+  `SsasExceptionHandler`) and stays **generic**; the raw provider message never reaches the
+  caller, so a stale snapshot cannot be used as an existence oracle.
+
+**In neither case is data returned outside the caller's authorization.** What can outlive the
+authorization change is the OFFERED metadata: previously visible objects may remain listed
+until the absolute TTL expires.
+
+Support and on-call need that distinction: a stale-metadata symptom looks like a query error
+in one case and like missing data in the other.
+
+Two further properties bound the window:
+
 - Expiry is **absolute, never sliding**. A sliding window would let an actively used snapshot
   outlive an authorization change indefinitely, which is the failure mode worth avoiding.
 - `MetadataCacheMinutes = 0` disables caching entirely and restores read-through behaviour.
 
-The security reviewer is asked to judge this window explicitly, not to take this paragraph as
-settled.
+The independent security review judged the 15-minute default reasonable given SSAS stays
+authoritative for the data either way, and noted `MetadataCacheMinutes` is already the lever
+if an organization's tolerance for authorization churn is tighter.
 
 ## Evidence (real model, through the running API)
 
-| Measurement | Result |
-|---|---|
-| First read, cold | 2,665 ms |
-| Cache hits | 10, 18, 7, 9 ms |
-| A different model, first read | 657 ms |
-| That model again | 8 ms |
-| Back to the first model | 8 ms |
-| Six sequential queries (3 levels, subtotals on) | 673, 611, 588, 951, 656, 697 ms -- **4,176 ms total** |
-| Two simultaneous identical reads | 1,029 / 889 ms -- one read, both served |
-| 11 levels, subtotals off, five runs | 1,859 / 2,152 / 1,877 / 2,021 / 1,882 ms |
+Re-measured after the review corrections; both runs are shown, because a benchmark quoted
+once is a claim and quoted twice is a measurement.
+
+| Measurement | First run | After the corrections |
+|---|---|---|
+| First read, cold | 2,665 ms | 1,440 ms |
+| Cache hits | 10, 18, 7, 9 ms | 10, 18, 10, 7 ms |
+| A different model, first read | 657 ms | 675 ms |
+| That model again | 8 ms | 8 ms |
+| Back to the first model | 8 ms | 9 ms |
+| Six sequential queries (3 levels, subtotals on) | **4,176 ms total** | **3,729 ms total** |
+| Two simultaneous identical reads | 1,029 / 889 ms | 1,062 / 885 ms |
+| 11 levels, subtotals off, five runs | 1,859-2,152 ms | 1,790-2,053 ms |
+
+The critical section added for the entry ceiling is not on the hit path and does not show up
+in these numbers, which is the point: it only contends at or above capacity.
 
 Server-side split, before and after, from the API's own action timing:
 
@@ -121,6 +149,40 @@ being quietly left in place.
    instrument the stages separately and find out, which is exactly what the PO's brief for
    that task requires.
 
+## Review findings corrected
+
+Two independent reviews ran, and the PO required three Medium corrections. Findings from the
+two reviewers are cumulative -- one reviewer missing what the other found does not retire it.
+
+**1. The entry ceiling was not atomic.** `Evict()` followed by an insert is check-then-act:
+N threads storing N DIFFERENT keys can all observe room for one more and all take it. A cold
+cache after a deploy is exactly when many first-time principals arrive together. The critical
+section now covers check-existing-key, free-space-if-needed and insert as one step. Replacing
+a key that is already present cannot grow the count, so it never frees anything -- otherwise
+one busy user would quietly evict everyone else. The cache HIT path takes no lock.
+
+**2. The test for that ceiling could not fail.** It drove 20 sequential `await`ed calls, and
+one writer at a time always sees an accurate count. `MetadataSnapshotStoreTests` now hits the
+store directly from real threads released by a `Barrier` -- `Task.WhenAll` alone can complete
+callbacks one after another and never overlap the critical region at all. It asserts the
+ceiling holds, that survivors still belong to the identity that wrote them, and that a
+replacement evicts nobody.
+
+Verified to fail against the pre-fix shape: **25 entries against a ceiling of 4**, and 31
+against a ceiling of 8.
+
+**3. RLS and OLS were flattened into one claim.** The first version of this document said a
+revoked object "yields no data", which is right for RLS and wrong for OLS. Corrected in both
+this file and the class comment; the two mechanisms are now stated separately, above.
+
+The gate-removal race was re-analysed by the second reviewer and needs no correction: the
+worst case is one duplicate read for the same identity, never a cross-identity hit. Accepted
+residual risks, recorded rather than fixed: collections that are immutable by convention
+rather than structurally; a cancellation arriving immediately after a successful read;
+`HttpCallerIdentityAccessor`'s `"unknown"` fallback (which deserves fail-closed treatment
+later, since this cache raises its potential impact); no test capturing real logger output;
+`_gates` without an explicit ceiling; and `maxEntries` fixed at 512 rather than configurable.
+
 ## Tests
 
 `CachingSsasMetadataServiceTests`, 15 cases: first read reaches SSAS and the second does not;
@@ -131,7 +193,12 @@ principals' loads do not; a failed read is not cached; a cancelled read is not c
 of zero disables the cache; the entry count is bounded; and the log fingerprint reveals
 neither principal nor catalog while still distinguishing two principals.
 
-Suite: Ssas 306 -> 321. Api 101/101, persistence 27/27, frontend 365/365, format, both builds
+`MetadataSnapshotStoreTests`, 4 further cases at the store level: concurrent writers of
+distinct keys never exceed the ceiling; concurrent writers do not mix snapshots between
+identities; replacing an existing key evicts nobody; a different catalog for the same
+principal is a different entry.
+
+Suite: Ssas 306 -> 325. Api 101/101, persistence 27/27, frontend 365/365, format, both builds
 and the docs audit all pass.
 
 ## Not changed

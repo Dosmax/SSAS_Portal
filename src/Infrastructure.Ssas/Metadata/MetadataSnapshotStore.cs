@@ -27,6 +27,13 @@ public sealed class MetadataSnapshotStore
     private readonly int _maxEntries;
     private readonly TimeProvider _time;
 
+    // Evicting and inserting have to be ONE step. Reading Count, deciding not to evict, and
+    // then inserting is a check-then-act: N threads storing N different keys can all see room
+    // for one more and all take it, overshooting the ceiling by however many happened to race
+    // -- a cold cache after a deploy is exactly when many first-time principals arrive at
+    // once. This is not a hot path; it only contends at or above capacity.
+    private readonly object _writeGate = new();
+
     /// <param name="maxEntries">
     /// A ceiling on DISTINCT principal/catalog pairs held at once, not on bytes. One entry is
     /// one model's snapshot for one user; the count is what grows with users and models, and
@@ -67,8 +74,22 @@ public sealed class MetadataSnapshotStore
     /// </summary>
     public void Set(MetadataCacheKey key, ModelMetadata metadata, TimeSpan ttl)
     {
-        Evict();
-        _entries[key] = new Entry(metadata, _time.GetUtcNow().Add(ttl));
+        var entry = new Entry(metadata, _time.GetUtcNow().Add(ttl));
+
+        lock (_writeGate)
+        {
+            // Check, free, insert -- ONE step. Replacing a key that is already present cannot
+            // grow the count, so it never needs to free anything; only a genuinely new key
+            // does. Splitting these apart is what lets N threads storing N different keys all
+            // see room for one more and all take it: measured at 25 entries against a ceiling
+            // of 4 before this lock existed.
+            if (!_entries.ContainsKey(key))
+            {
+                EnsureRoomForOneMore();
+            }
+
+            _entries[key] = entry;
+        }
     }
 
     /// <summary>
@@ -89,7 +110,11 @@ public sealed class MetadataSnapshotStore
         }
     }
 
-    private void Evict()
+    /// <summary>
+    /// Always called under <c>_writeGate</c>, and only when the caller is about to add a key
+    /// that is not already present. Leaves room for exactly one more entry.
+    /// </summary>
+    private void EnsureRoomForOneMore()
     {
         if (_entries.Count < _maxEntries)
         {
