@@ -349,14 +349,14 @@ rollback validation.
   nothing; every request re-read the whole model. App-side cost per query fell from 700 ms to
   48 ms at 341 rows and from 2,098 ms to 94 ms at 2,938 rows.
 
-- **TASK-0033 — Result pipeline profiling and optimization.** NEXT. TASK-0032's measurements
-  sharpened the target: with metadata cached, 2,938 rows cost 94 ms of app time while 19,085
-  rows still cost ~12,000 ms. Six and a half times the rows, a hundred and thirty times the
-  cost -- the path is super-linear, and calling it "serialization" was a guess. Instrument the
-  stages separately (metadata, validation/planning, SSAS, transformation, display formatting,
-  JSON serialization, response write) before choosing any optimization, and measure the
-  browser side too. No public contract change without payload before/after, compatibility,
-  migration, frontend and export impact, and a measured gain.
+- **TASK-0033 — Result pipeline profiling.** PROFILING DONE, no optimization implemented, see
+  `docs/tasks/TASK-0033-result-pipeline-profiling.md`. The profile disqualified four of the
+  five proposed optimizations: **the query is 97% SSAS**, and everything the application does
+  with the result costs about 230 ms of 10,600. The ~12,000 ms TASK-0032 attributed to a
+  super-linear transform was the PowerShell client consuming a 13 MB body slowly -- with a
+  streaming consumer, serialization and the write take 85-103 ms and transformation 130 ms.
+  Only response compression remains worth considering (22x for 10 ms of CPU), and its benefit
+  is argued from compressibility, not measured over a real link.
 
 - **TASK-0031 — Make deep hierarchies usable when subtotals ARE wanted.** Discovery COMPLETE,
   see `docs/tasks/TASK-0031-deep-hierarchy-performance-discovery.md`. It found two

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using SsasStudio.Api.Correlation;
+using SsasStudio.Api.Diagnostics;
 using SsasStudio.Api.Queries;
 using SsasStudio.Domain.Connections;
 using SsasStudio.Domain.Diagnostics;
@@ -95,9 +96,16 @@ public sealed class QueriesController : ControllerBase
             {
                 timeoutCts.CancelAfter(TimeSpan.FromSeconds(_limits.QueryTimeoutSeconds));
 
+                // TASK-0033: each stage timed separately. Subtracting SSAS from the total and
+                // calling the remainder "serialization" is what produced two wrong readings in
+                // TASK-0031; a subtraction cannot say which stage grew.
+                var stages = new QueryStageTimings();
+
                 var metadata = await _metadataService.GetMetadataAsync(context, timeoutCts.Token);
+                stages.MetadataDone();
 
                 var validation = _validator.Validate(request.Analysis, metadata, _limits);
+                stages.ValidationDone();
                 if (!validation.IsValid)
                 {
                     // A validation failure returns a response directly rather than
@@ -110,11 +118,14 @@ public sealed class QueriesController : ControllerBase
                 }
 
                 var plan = _compiler.Compile(validation.Analysis!, metadata, _limits);
+                stages.PlanningDone();
 
                 var raw = await _executor.ExecuteAsync(context, plan, _limits, timeoutCts.Token);
+                stages.SsasDone();
 
                 var result = _transformer.Transform(plan, raw, _limits);
                 result = result with { StateRevision = request.StateRevision, CorrelationId = context.CorrelationId };
+                stages.TransformDone();
 
                 // The only success-path completion record anywhere in the pipeline (the
                 // SSAS execution layer itself only logs the start of execution and
@@ -128,6 +139,16 @@ public sealed class QueriesController : ControllerBase
                     context.CorrelationId, context.ConnectionId, plan.Fingerprint, result.Elapsed.TotalMilliseconds,
                     result.RowAxis.Count, result.ColumnAxis.Count, result.Measures.Count,
                     result.TruncatedByRowLimit, result.TruncatedByCellLimit, result.Warnings.Count);
+
+                // Durations and counts only, never a value. "unattributed" is the part the
+                // timers do not cover -- if it is large, the cost is somewhere this
+                // instrumentation does not yet look, and saying so beats attributing it to
+                // whichever stage happened to be measured last.
+                _logger.LogInformation(
+                    "Query stages. correlationId={CorrelationId} metadataMs={MetadataMs:F0} validationMs={ValidationMs:F0} planningMs={PlanningMs:F0} ssasMs={SsasMs:F0} transformMs={TransformMs:F0} unattributedMs={UnattributedMs:F0} actionMs={ActionMs:F0} rows={RowCount} cells={CellCount}",
+                    context.CorrelationId, stages.MetadataMs, stages.ValidationMs, stages.PlanningMs,
+                    stages.SsasMs, stages.TransformMs, stages.UnattributedMs, stages.TotalActionMs,
+                    result.RowAxis.Count, (long)result.RowAxis.Count * result.ColumnAxis.Count * result.Measures.Count);
 
                 return Ok(result);
             }

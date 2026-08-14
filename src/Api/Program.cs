@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authentication.Negotiate;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SsasStudio.Api.Correlation;
+using SsasStudio.Api.Diagnostics;
 using SsasStudio.Api.ErrorHandling;
 using SsasStudio.Api.Identity;
 using SsasStudio.Api.Queries;
@@ -146,6 +147,11 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseMiddleware<CorrelationIdMiddleware>();
+
+// TASK-0033: times serialization and the response write, which no timer inside the action can
+// see -- the action returns an object and ASP.NET serializes it afterwards. Only /queries and
+// /exports are measured; everything else passes straight through.
+app.UseMiddleware<ResponseWriteTimingMiddleware>();
 
 app.UseAuthentication();
 app.UseAuthorization();

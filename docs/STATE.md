@@ -110,6 +110,15 @@ task's own file. Work not tied to a numbered task is in [CHANGELOG.md](CHANGELOG
   Revisit only if interaction complexity outgrows the current approach.
 - TOPN's tie-break behavior for genuinely tied measure values is a documented, non-blocking
   residual gap (see TASK-0005 "Result").
+- **Eight source files were never committed until 2026-08-14** (`1a3f1f9`). `.gitignore`'s
+  unanchored `exports/` and `diagnostics/` rules matched four SOURCE folders, so a clean clone
+  did not build. Rules are anchored to the repository root now. Worth remembering as a class
+  of problem: everything built and every test passed on machines that already had the files.
+- **A query against the corporate model is ~97% SSAS** (TASK-0033). For the 19,085-row
+  baseline: SSAS 10.3 s, transformation ~130 ms, serialization and the 13 MB write ~95 ms.
+  Two earlier readings that blamed the application pipeline were subtractions, not
+  measurements, and the second was inflated by a slow test client. Response compression is
+  not configured; the payload compresses 22x.
 - **Metadata is cached per principal and catalog since TASK-0032**, with absolute expiry and
   `MetadataCacheMinutes = 0` to disable. Cache hits are 7-18 ms against 657-2,665 ms for a
   read. Known and accepted: an SSAS authorization change can take up to the TTL to disappear
