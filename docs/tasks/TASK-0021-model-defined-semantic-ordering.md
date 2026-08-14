@@ -5,7 +5,7 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [BACKLOG.md](BACKLOG.md), [TASK-0018-deterministic-axis-ordering.md](TASK-0018-deterministic-axis-ordering.md), [TASK-0022-hierarchy-aware-nested-measure-sorting.md](TASK-0022-hierarchy-aware-nested-measure-sorting.md), [../architecture/DAX_COMPILER.md](../architecture/DAX_COMPILER.md), [../architecture/SECURITY.md](../architecture/SECURITY.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Implemented and automatically validated. Awaiting the PO's manual validation.
+Status: ACCEPTED by the PO (2026-08-13).
 Owner: Unassigned
 Risk: high (`.vibe/risk-policy.yaml`: "DAX compiler or literal serialization"; also touches the metadata contract and OLS behavior)
 Acceptance IDs: AC-02 (OLS metadata), AC-07 (result fidelity), AC-09 (sort)
@@ -223,6 +223,26 @@ Hidden columns still reach the browser, and hierarchy levels still inherit their
 visibility. Both predate this task; the second turns out to cost far more than first
 recorded. Measured and rewritten in
 [TASK-0023-decouple-hierarchy-levels-from-hidden-columns.md](TASK-0023-decouple-hierarchy-levels-from-hidden-columns.md).
+
+## Acceptance
+
+PO manual validation: PASS. Reported by the PO on 2026-08-13 against the running portal on
+the corporate development connection, in their words "validei ... parece estar ok". Recorded
+as reported, without inflation -- the visual pass is the PO's, on their screen, and this
+project does not claim browser validation it did not perform.
+
+Independently re-checked afterwards through the API against the real model. Two of those
+checks failed on the first run and both faults were in the checking script, not the product:
+an ordering assertion was written against `Account OCG L1`, which has exactly one member and
+therefore proves nothing about ordering, and a second was malformed PowerShell. Re-run
+against `Account OCG L2` and corrected, the behavior holds. Recorded because a check that
+passes for the wrong reason is worse than one that fails.
+
+Re-checked: `Account OCG L2` returns `(Blank) | REVENUE | EXPENDITURE | AMORTIZED REVENUE |
+CAPITAL AMORTIZATION | GAIN LOSS ON CAP ASS` by default -- the model's order, demonstrably not
+alphabetical. An explicit label sort ASC reorders it alphabetically, DESC is its exact
+reverse, the Grand Total stays first in both, and a measure sort DESC really orders by the
+measure. Two consecutive runs return the identical sequence.
 
 ### Still outstanding
 

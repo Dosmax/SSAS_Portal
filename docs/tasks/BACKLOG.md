@@ -102,8 +102,8 @@
   fragments; a real-SSAS proof on `Account OCG Hierarchy`.
   **Manual:** sort by `Actual` and confirm each parent keeps its own children beneath it.
 
-- ~~**TASK-0021 — Model-defined semantic ordering (Sort By Column).**~~ Implemented,
-  pending PO validation; see `docs/tasks/TASK-0021-model-defined-semantic-ordering.md`.
+- ~~**TASK-0021 — Model-defined semantic ordering (Sort By Column).**~~ ACCEPTED by the PO
+  2026-08-13; see `docs/tasks/TASK-0021-model-defined-semantic-ordering.md`.
   Original entry kept below for its discovery notes.
   **User problem:** month names, fiscal periods, and any label whose alphabetical order is
   not its business order sort alphabetically today. TASK-0018 made ordering deterministic,
@@ -142,8 +142,8 @@
   OLS remains the gate: if the hidden target is not authorized for the caller, fall back
   to the TASK-0018 deterministic order and surface a non-sensitive reason.
 
-- ~~**TASK-0023 — Decouple hierarchy levels from hidden physical columns.**~~ Both slices
-  implemented, both independent reviews closed; pending PO validation. P1, raised by
+- ~~**TASK-0023 — Decouple hierarchy levels from hidden physical columns.**~~ ACCEPTED by the
+  PO 2026-08-13. P1, raised by
   TASK-0021 discovery; see `docs/tasks/TASK-0023-decouple-hierarchy-levels-from-hidden-columns.md`.
   **User problem:** a level's visibility is derived from its underlying column's, so on the
   corporate income statements model 19 of 86 levels and 9 of 18 visible hierarchies — every
@@ -290,8 +290,8 @@ rollback validation.
   **Tests:** authorization tests; truncation tests; a reconciliation test.
   **Manual:** drill a cell, export the detail, reconcile the total.
 
-- ~~**TASK-0030 — Stop asking SSAS for subtotals nobody asked for.**~~ Implemented and
-  verified against the real model; see `docs/tasks/TASK-0030-rollup-shape-follows-subtotals.md`.
+- ~~**TASK-0030 — Stop asking SSAS for subtotals nobody asked for.**~~ ACCEPTED by the PO
+  2026-08-13, all four totals states; see `docs/tasks/TASK-0030-rollup-shape-follows-subtotals.md`.
   Original entry kept below for its measurements.
 
   Stop asking SSAS for subtotals nobody asked for.

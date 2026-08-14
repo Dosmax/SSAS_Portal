@@ -5,7 +5,7 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [BACKLOG.md](BACKLOG.md), [TASK-0021-model-defined-semantic-ordering.md](TASK-0021-model-defined-semantic-ordering.md), [TASK-0017-hierarchy-level-browsing-and-run-query.md](TASK-0017-hierarchy-level-browsing-and-run-query.md), [../architecture/SECURITY.md](../architecture/SECURITY.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Implemented, both slices, verified against the real model. Reviews pending.
+Status: ACCEPTED by the PO (2026-08-13).
 Owner: Unassigned
 Risk: high (public contract, member-browsing authorization, saved-analysis compatibility)
 Classification: P1 -- pre-existing security/architecture debt, a prerequisite for removing
@@ -158,6 +158,25 @@ What did change is what a level filter saves. Member selections made from a leve
 `level::Table::Hierarchy::Level` — the identifier `AnalysisValidator` already authorized —
 rather than to a physical column the browser had guessed. Since the level path previously
 returned 400, no stored analysis carries the old shape, and no deprecation path is owed.
+
+## Acceptance
+
+PO manual validation: PASS. Reported by the PO on 2026-08-13 against the running portal on
+the corporate development connection, in their words "validei ... parece estar ok". Recorded
+as reported, without inflation -- the visual pass is the PO's, on their screen, and this
+project does not claim browser validation it did not perform.
+
+Independently re-checked afterwards through the API against the real model. Two of those
+checks failed on the first run and both faults were in the checking script, not the product:
+an ordering assertion was written against `Account OCG L1`, which has exactly one member and
+therefore proves nothing about ordering, and a second was malformed PowerShell. Re-run
+against `Account OCG L2` and corrected, the behavior holds. Recorded because a check that
+passes for the wrong reason is worse than one that fails.
+
+Re-checked through the API: the nine `Fiscal Period` hierarchies are present; all 86 levels
+carry an opaque `physicalKey`; no `isVisible` and no `columnName` survives anywhere in the
+payload; the member picker opens on `All FYs / Period` and its search pages; the hidden column
+behind that level is still refused; Include and Exclude on a level produce different results.
 
 ## Completion criteria
 

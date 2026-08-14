@@ -5,7 +5,7 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [BACKLOG.md](BACKLOG.md), [TASK-0018-deterministic-axis-ordering.md](TASK-0018-deterministic-axis-ordering.md), [../architecture/DAX_COMPILER.md](../architecture/DAX_COMPILER.md), [../architecture/ANALYSIS_STATE.md](../architecture/ANALYSIS_STATE.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Implemented across all four totals states, verified against the real model, reviews closed. Awaiting the PO's manual pass.
+Status: ACCEPTED by the PO (2026-08-13).
 Owner: Unassigned
 Risk: high (DAX compiler and result transformer; a wrong rollup silently changes displayed totals)
 Classification: P0 -- correctness of a user-facing control plus a large, unnecessary load on SSAS
@@ -308,13 +308,32 @@ not an improvement to claim -- asking for eleven levels of subtotals is inherent
 which is what TASK-0031 exists for. What matters here is that it costs no MORE than the state
 it derives from, and that no row is fetched to be thrown away.
 
+## Acceptance
+
+PO manual validation: PASS. Reported by the PO on 2026-08-13 against the running portal on
+the corporate development connection, in their words "validei ... parece estar ok". Recorded
+as reported, without inflation -- the visual pass is the PO's, on their screen, and this
+project does not claim browser validation it did not perform.
+
+Independently re-checked afterwards through the API against the real model. Two of those
+checks failed on the first run and both faults were in the checking script, not the product:
+an ordering assertion was written against `Account OCG L1`, which has exactly one member and
+therefore proves nothing about ordering, and a second was malformed PowerShell. Re-run
+against `Account OCG L2` and corrected, the behavior holds. Recorded because a check that
+passes for the wrong reason is worse than one that fails.
+
+Re-checked through the API: the four states return 290 / 291 / 341 / 340 rows with 0 / 1 / 1 /
+0 grand totals and 0 / 0 / 50 / 50 intermediate subtotals, and the leaf set is identical
+across all four. Eleven levels with subtotals off runs in 2.5-2.6 s for 2,938 rows with the
+grand total first; with subtotals on, 11.7 s for 19,085 rows.
+
 ## Completion criteria
 
 Met: `Totals.Subtotals` participates in compilation; subtotals off yields only a grand total;
 subtotals on is unchanged; totals off yields no rollup; Rows and Columns share one rule; the
 leaf set, its order and the exports are provably unchanged.
 
-Outstanding: the PO's manual pass.
+Nothing outstanding on this task.
 
 The RLS-restricted verification does NOT hold this task open. It is evidence that cannot be
 produced in any environment available today -- it needs two controlled Windows identities in
