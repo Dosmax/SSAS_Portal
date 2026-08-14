@@ -935,4 +935,158 @@ public sealed class SsasQueryResultTransformerTests
         Assert.True(result.RowAxis[0].IsGrandTotal);
         Assert.True(result.TruncatedByRowLimit);
     }
+
+    // --- The fourth totals state: subtotals with no grand total ----------------------
+    //
+    // Field 0 is not rolled up, so the flag list starts at field 1 and no row can have every
+    // field rolled up. Reading the flags positionally instead of by their field index would
+    // shift each one inwards and turn an L1 subtotal into an L0 one.
+
+    private static QueryPlanColumn RowFlagForField(int fieldIndex) =>
+        new(SsasStudio.Domain.Query.Naming.AliasReaderName(SsasStudio.Domain.Query.Naming.RowTotalFlagAlias(fieldIndex)), QueryPlanColumnRole.RowTotalFlag, null, null, "boolean", null, fieldIndex);
+
+    private static (QueryPlan Plan, RawQueryResult Raw) NoGrandTotalFixture()
+    {
+        var outputColumns = new List<QueryPlanColumn>
+        {
+            RowColumn("Product", "Category", 0),
+            RowColumn("Product", "Subcategory", 1),
+            RowFlagForField(1),
+            MeasureColumn(0)
+        };
+
+        var plan = Plan(outputColumns, new TotalsFlags(Rows: false, Columns: false, Subtotals: true));
+
+        var raw = new RawQueryResult(
+            new List<string> { "Product[Category]", "Product[Subcategory]", "[__rowTotal1]", "[m0]" },
+            new List<IReadOnlyList<object?>>
+            {
+                new object?[] { "Bikes", null, true, 220m },
+                new object?[] { "Bikes", "Road", false, 100m },
+                new object?[] { "Bikes", "Mountain", false, 120m },
+                new object?[] { "Clothing", null, true, 80m },
+                new object?[] { "Clothing", "Gloves", false, 80m },
+                // A genuine (Blank) member: null VALUE, but not rolled up.
+                new object?[] { "Clothing", null, false, 15m }
+            },
+            false,
+            TimeSpan.Zero);
+
+        return (plan, raw);
+    }
+
+    [Fact]
+    public void Transform_NoGrandTotal_KeepsEveryIntermediateSubtotal()
+    {
+        var (plan, raw) = NoGrandTotalFixture();
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        Assert.Equal(2, result.RowAxis.Count(r => r.IsSubtotal));
+        Assert.Equal(new[] { "Bikes", "Clothing" }, result.RowAxis.Where(r => r.IsSubtotal).Select(r => r.Values[0]).ToArray());
+    }
+
+    [Fact]
+    public void Transform_NoGrandTotal_HasNoGrandTotal()
+    {
+        var (plan, raw) = NoGrandTotalFixture();
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        Assert.DoesNotContain(result.RowAxis, r => r.IsGrandTotal);
+    }
+
+    [Fact]
+    public void Transform_NoGrandTotal_LosesNoLeafRowAndChangesNoValue()
+    {
+        var (plan, raw) = NoGrandTotalFixture();
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        var leafIndexes = Enumerable.Range(0, result.RowAxis.Count).Where(i => !result.RowAxis[i].IsSubtotal).ToList();
+        Assert.Equal(4, leafIndexes.Count);
+        Assert.Equal(
+            new[] { "Bikes|Road", "Bikes|Mountain", "Clothing|Gloves", "Clothing|" },
+            leafIndexes.Select(i => string.Join("|", result.RowAxis[i].Values)).ToArray());
+
+        Assert.Equal(
+            new object?[] { 100m, 120m, 80m, 15m },
+            leafIndexes.Select(i => result.Cells[i][0][0].Raw).ToArray());
+    }
+
+    [Fact]
+    public void Transform_NoGrandTotal_TellsAStructuralRollupApartFromARealBlankMember()
+    {
+        // Both rows carry a null Subcategory. Only one of them is a rollup, and the flag --
+        // not the nullness -- is what says so.
+        var (plan, raw) = NoGrandTotalFixture();
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        var nullSubcategoryRows = result.RowAxis.Where(r => r.Values[1] is null).ToList();
+        Assert.Equal(3, nullSubcategoryRows.Count);
+        Assert.Equal(2, nullSubcategoryRows.Count(r => r.IsSubtotal));
+
+        var realBlank = nullSubcategoryRows.Single(r => !r.IsSubtotal);
+        Assert.Equal("Clothing", realBlank.Values[0]);
+        Assert.Equal(new[] { false, false }, realBlank.FieldIsRolledUp);
+    }
+
+    [Fact]
+    public void Transform_NoGrandTotal_PlacesEachFlagAgainstTheFieldItDescribes()
+    {
+        var (plan, raw) = NoGrandTotalFixture();
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        var subtotal = result.RowAxis.First(r => r.IsSubtotal);
+        // Field 0 keeps its value and is NOT rolled up; field 1 is. Reading positionally would
+        // produce [true, false] and label an L1 subtotal as an L0 one.
+        Assert.Equal(new[] { false, true }, subtotal.FieldIsRolledUp);
+    }
+
+    [Fact]
+    public void Transform_NoGrandTotal_KeepsParentAndChildrenContiguous()
+    {
+        var (plan, raw) = NoGrandTotalFixture();
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        // Each subtotal leads its own branch, and no branch is re-entered.
+        var categories = result.RowAxis.Select(r => r.Values[0]).ToArray();
+        Assert.Equal(new[] { "Bikes", "Bikes", "Bikes", "Clothing", "Clothing", "Clothing" }, categories);
+        Assert.True(result.RowAxis[0].IsSubtotal);
+        Assert.True(result.RowAxis[3].IsSubtotal);
+    }
+
+    [Fact]
+    public void Transform_NoGrandTotal_OnColumns_BehavesLikeRows()
+    {
+        var outputColumns = new List<QueryPlanColumn>
+        {
+            ColumnColumn("Geography", "Country", 0),
+            ColumnColumn("Geography", "City", 1),
+            new(SsasStudio.Domain.Query.Naming.AliasReaderName(SsasStudio.Domain.Query.Naming.ColumnTotalFlagAlias(1)), QueryPlanColumnRole.ColumnTotalFlag, null, null, "boolean", null, 1),
+            MeasureColumn(0)
+        };
+
+        var plan = Plan(outputColumns, new TotalsFlags(Rows: false, Columns: false, Subtotals: true));
+
+        var raw = new RawQueryResult(
+            new List<string> { "Geography[Country]", "Geography[City]", "[__colTotal1]", "[m0]" },
+            new List<IReadOnlyList<object?>>
+            {
+                new object?[] { "Canada", null, true, 300m },
+                new object?[] { "Canada", "Vancouver", false, 180m },
+                new object?[] { "Canada", "Toronto", false, 120m }
+            },
+            false,
+            TimeSpan.Zero);
+
+        var result = new SsasQueryResultTransformer().Transform(plan, raw, QueryLimits.CreateDefault());
+
+        Assert.Single(result.ColumnAxis, c => c.IsSubtotal);
+        Assert.DoesNotContain(result.ColumnAxis, c => c.IsGrandTotal);
+        Assert.Equal(3, result.ColumnAxis.Count);
+    }
 }

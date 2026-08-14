@@ -443,10 +443,18 @@ public sealed class SsasQueryResultTransformer : IQueryResultTransformer
         // requested, totalFlagColumns is empty and every field defaults to "not rolled
         // up" (false), which is always correct since no rollup can occur without a
         // ROLLUPADDISSUBTOTAL request in the first place.
+        // Placed by the FIELD each flag describes (QueryPlanColumn.AxisFieldIndex), not by its
+        // position in the flag list. The two agree for a per-level rollup and diverge for
+        // PerLevelWithoutGrandTotal, where field 0 is not rolled up and carries no flag --
+        // reading positionally there would shift every flag one field inwards.
         var flags = new bool[groupByColumns.Count];
-        for (var i = 0; i < totalFlagColumns.Count; i++)
+        foreach (var flagColumn in totalFlagColumns)
         {
-            flags[i] = row[columnOrdinal[totalFlagColumns[i].ReaderName]] is true;
+            var fieldIndex = flagColumn.AxisFieldIndex ?? -1;
+            if (fieldIndex >= 0 && fieldIndex < flags.Length)
+            {
+                flags[fieldIndex] = row[columnOrdinal[flagColumn.ReaderName]] is true;
+            }
         }
 
         bool isSubtotal;
@@ -470,6 +478,15 @@ public sealed class SsasQueryResultTransformer : IQueryResultTransformer
             {
                 Array.Fill(flags, true);
             }
+        }
+        else if (rollupMode == AxisRollupMode.PerLevelWithoutGrandTotal)
+        {
+            // No grand total exists to find: field 0 is never rolled up, so no row can have
+            // every field rolled up. Saying so explicitly beats letting All() work it out --
+            // if the plan ever changed, a silent "false" would be indistinguishable from a
+            // missing row.
+            isSubtotal = flags.Any(f => f);
+            isGrandTotal = false;
         }
         else
         {

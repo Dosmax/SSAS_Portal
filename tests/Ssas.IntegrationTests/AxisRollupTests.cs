@@ -17,10 +17,10 @@ public sealed class AxisRollupTests
     [InlineData(3, true, false, AxisRollupMode.Grouped)]
     // Grand total on, subtotals on: a rollup per level, unchanged.
     [InlineData(3, true, true, AxisRollupMode.PerLevel)]
-    // Grand total OFF, subtotals ON: a state the UI can express whose semantics this product
-    // has never defined. Pinned to today's behavior (no rollup) rather than guessed at; see
-    // TASK-0030's "reported, not decided" note.
-    [InlineData(3, false, true, AxisRollupMode.None)]
+    // Grand total OFF, subtotals ON: intermediate subtotals, no grand total. Defined by the
+    // PO after TASK-0030 reported the state as undefined; the two controls are independent
+    // and all four combinations are real.
+    [InlineData(3, false, true, AxisRollupMode.PerLevelWithoutGrandTotal)]
     public void ModeFor_FollowsTheTotalsMatrix(int fields, bool totals, bool subtotals, AxisRollupMode expected)
     {
         Assert.Equal(expected, AxisRollup.ModeFor(fields, totals, subtotals));
@@ -33,11 +33,40 @@ public sealed class AxisRollupTests
     }
 
     [Fact]
-    public void ModeFor_SingleField_IsGroupedEvenWithSubtotalsOn()
+    public void ModeFor_SingleField_IsGroupedWhenAGrandTotalIsWanted()
     {
         // One field has no intermediate level to subtotal, so its only rollup IS the grand
         // total. Both modes would emit the same DAX; Grouped keeps it on one path.
         Assert.Equal(AxisRollupMode.Grouped, AxisRollup.ModeFor(1, totalsRequested: true, subtotalsRequested: true));
+    }
+
+    [Fact]
+    public void ModeFor_SingleFieldWithSubtotalsButNoGrandTotal_RollsNothingUp()
+    {
+        // Nothing is grouped beneath a single field, so there is no intermediate level to
+        // subtotal. Emitting one would duplicate the detail row, which the state's own rules
+        // forbid.
+        Assert.Equal(AxisRollupMode.None, AxisRollup.ModeFor(1, totalsRequested: false, subtotalsRequested: true));
+    }
+
+    [Fact]
+    public void FieldIndexForFlag_MapsAFlagToTheFieldItDescribes()
+    {
+        // Without a grand total the outermost field is not rolled up, so the first flag
+        // describes field 1. Reading flags positionally would shift them all inwards.
+        Assert.Equal(1, AxisRollup.FieldIndexForFlag(AxisRollupMode.PerLevelWithoutGrandTotal, 0));
+        Assert.Equal(2, AxisRollup.FieldIndexForFlag(AxisRollupMode.PerLevelWithoutGrandTotal, 1));
+        Assert.Equal(0, AxisRollup.FieldIndexForFlag(AxisRollupMode.PerLevel, 0));
+        Assert.Equal(3, AxisRollup.FieldIndexForFlag(AxisRollupMode.PerLevel, 3));
+        Assert.Equal(0, AxisRollup.FieldIndexForFlag(AxisRollupMode.Grouped, 0));
+    }
+
+    [Theory]
+    [InlineData(5, 4)]
+    [InlineData(2, 1)]
+    public void FlagCountFor_WithoutAGrandTotal_LeavesTheOutermostFieldUnflagged(int fields, int expected)
+    {
+        Assert.Equal(expected, AxisRollup.FlagCountFor(AxisRollupMode.PerLevelWithoutGrandTotal, fields));
     }
 
     [Theory]

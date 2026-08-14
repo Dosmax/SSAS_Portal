@@ -5,7 +5,7 @@
 > **Related:** [README.md](README.md), [CURRENT.md](CURRENT.md), [BACKLOG.md](BACKLOG.md), [TASK-0018-deterministic-axis-ordering.md](TASK-0018-deterministic-axis-ordering.md), [../architecture/DAX_COMPILER.md](../architecture/DAX_COMPILER.md), [../architecture/ANALYSIS_STATE.md](../architecture/ANALYSIS_STATE.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Implemented, verified against the real model, both independent reviews closed. Awaiting the PO's manual pass and the decision on Grand Total OFF / Subtotals ON.
+Status: Implemented across all four totals states, verified against the real model, reviews closed. Awaiting the PO's manual pass.
 Owner: Unassigned
 Risk: high (DAX compiler and result transformer; a wrong rollup silently changes displayed totals)
 Classification: P0 -- correctness of a user-facing control plus a large, unnecessary load on SSAS
@@ -54,24 +54,37 @@ and by the transformer when it reads them back, so the two cannot disagree.
 | Off | Off | `None` | plain group-by columns, no flags |
 | On | Off | `Grouped` | `ROLLUPADDISSUBTOTAL(ROLLUPGROUP(c1..cN), "__rowTotal0")` |
 | On | On | `PerLevel` | unchanged: one rollup and one flag per level |
-| Off | On | `None` | **reported, not decided** -- see below |
+| Off | On | `PerLevelWithoutGrandTotal` | every field EXCEPT the outermost rolled up: subtotals, no all-blank row |
 
-A single-field axis is always `Grouped`: its only rollup IS the grand total, so both modes
-emit byte-identical DAX and one code path is better than two.
+A single-field axis has nothing grouped beneath it, so it has no intermediate level to
+subtotal: with a grand total it is `Grouped`, without one it is `None`. Emitting a subtotal
+there would duplicate the detail row.
 
-### Grand Total OFF with Subtotals ON: reported, not decided
+### Grand Total OFF with Subtotals ON
 
-The UI can express this state -- "Row totals" and "Show subtotals" are independent
-checkboxes -- and the product has never defined what it should mean. Today it produces no
-rollup at all, so the subtotals checkbox is silently inert.
+Originally reported by this task as undefined rather than guessed at. The PO then defined it:
+**show the applicable intermediate subtotals, omit the overall grand total.** The two controls
+are independent, all four states are real, and neither may silently disable or rewrite the
+other's selection.
 
-This task deliberately does NOT change that. Producing per-level rollups and then dropping
-the grand-total row would be a new product decision about what a subtotal is without a total,
-not a bug fix, and it would land inside a change whose whole point is that the displayed
-result must not move. `AxisRollupTests` pins the current behavior so a future decision is
-deliberate.
+The grand total is excluded in the PLAN, not hidden by a consumer. The grand total IS the row
+where every field is rolled up, so leaving the outermost field out of the rollup means SSAS
+never computes it:
 
-**Decision needed from the PO:** either define the state, or make the UI stop offering it.
+```dax
+'Table'[L1],
+ROLLUPADDISSUBTOTAL('Table'[L2], "__rowTotal1", 'Table'[L3], "__rowTotal2")
+```
+
+Every intermediate subtotal still arrives -- those are the rows where the deeper fields are
+rolled up -- and the all-blank row cannot appear. One granularity fewer than the full rollup,
+and no row is fetched only to be discarded.
+
+Flag columns consequently start at field 1. That made a latent assumption visible: the
+transformer read flags by their POSITION in the flag list, which happened to equal the field
+index in every previous mode. Here it does not, and reading positionally would have shifted
+every flag one field inwards -- an L1 subtotal arriving labelled as an L0 one. Flags now travel
+with the field they describe (`QueryPlanColumn.AxisFieldIndex`) and are placed back by it.
 
 ## Why the row counts matched, and what it hid
 
@@ -239,11 +252,67 @@ axis truncation, each alongside a grouped rollup, each asserting the grand total
 
 `docs/architecture/DAX_COMPILER.md` "Totals/subtotals" now carries the state matrix.
 
+## The fourth state, verified (real model)
+
+`income-statements-cube`, `Responsibility Hierarchy` 3 levels, 3 measures, FY 2026/27:
+
+| State | Rows | Leaves | Subtotals | Grand totals |
+|---|---:|---:|---:|---:|
+| GT off / Sub off | 290 | 290 | 0 | 0 |
+| GT on / Sub off | 291 | 290 | 0 | 1 |
+| GT on / Sub on | 341 | 290 | 50 | 1 |
+| **GT off / Sub on** | **340** | **290** | **50** | **0** |
+
+The leaf-row hash -- `(values, displayValues, every cell's raw + display + isBlank)` in order --
+is **identical across all four states**: `9494fb9efd409c371b7c54be5acee3f8`. The subtotal set
+is identical between the two subtotals-on states. The fourth state has exactly one row fewer
+than the third, and that row is the grand total. No row has every field rolled up.
+
+An L1 subtotal arrives as `rolledUpFields = [false, true, true]` with
+`values = ["TOTAL OPERATIONS", null, null]` -- field 0 keeps its value and is not rolled up,
+which is what distinguishes it from a grand total and from a genuine `(Blank)` member.
+
+Independence per axis, sorts and shapes, all in the same run:
+
+| Case | Rows | Leaves | Row subtotals | Row GT | Cols | Col subtotals | Col GT |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Columns only | 1 | 1 | 0 | 0 | 49 | 8 | 0 |
+| Rows + Columns | 340 | 290 | 50 | 0 | 49 | 8 | 0 |
+| Rows GT on, Columns GT off | 341 | 290 | 50 | 1 | 49 | 8 | 0 |
+| Single-level axis | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
+| 11 levels | 19,084 | 2,937 | 16,147 | 0 | 1 | 0 | 0 |
+| One measure | 340 | 290 | 50 | 0 | 1 | 0 | 0 |
+| Label sort L3 ASC / DESC | 340 | 290 | 50 | 0 | | | |
+| Measure sort ASC / DESC | 340 | 290 | 50 | 0 | | | |
+
+Exports carry the same rows -- the exclusion is server-side, so no consumer hides anything:
+
+| CSV | Lines | Grand total rows | Subtotal rows |
+|---|---:|---:|---:|
+| GT off / Sub off | 291 | 0 | 0 |
+| GT on / Sub off | 292 | 1 | 0 |
+| GT on / Sub on | 342 | 1 | 50 |
+| GT off / Sub on | 341 | 0 | 50 |
+
+XLSX for the fourth state: 24,200 bytes, produced end to end.
+
+A saved analysis stored in the fourth state reopens with `rows=false, subtotals=true` -- the
+user's selection is neither altered nor silently disabled -- and re-runs to 340 rows, 50
+subtotals, 0 grand totals.
+
+### Performance of this combination
+
+The fourth state costs what the third state costs minus one granularity: 1,203 ms against
+1,339 ms at 3 levels, and 12,212 ms against ~13,000 ms at 11 levels. That is expected and is
+not an improvement to claim -- asking for eleven levels of subtotals is inherently expensive,
+which is what TASK-0031 exists for. What matters here is that it costs no MORE than the state
+it derives from, and that no row is fetched to be thrown away.
+
 ## Completion criteria
 
 Met: `Totals.Subtotals` participates in compilation; subtotals off yields only a grand total;
 subtotals on is unchanged; totals off yields no rollup; Rows and Columns share one rule; the
 leaf set, its order and the exports are provably unchanged.
 
-Outstanding: the PO's manual pass, the PO's decision on the Grand Total OFF / Subtotals ON
-state, and the RLS-restricted verification that needs the ADR-010 two-identity environment.
+Outstanding: the PO's manual pass, and the RLS-restricted verification that needs the
+ADR-010 two-identity environment.

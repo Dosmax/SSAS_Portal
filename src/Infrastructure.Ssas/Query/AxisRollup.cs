@@ -22,7 +22,19 @@ public enum AxisRollupMode
     /// The whole axis rolled up as ONE group, via <c>ROLLUPGROUP</c>: detail rows plus a
     /// single grand-total row, and one flag column for the axis rather than one per level.
     /// </summary>
-    Grouped
+    Grouped,
+
+    /// <summary>
+    /// Intermediate subtotals with NO grand total: every field EXCEPT the outermost is rolled
+    /// up, so SSAS returns a subtotal at each intermediate level but never the all-blank row.
+    ///
+    /// The grand total is excluded in the PLAN, not filtered out of the result. The row that
+    /// would BE the grand total is the one where the outermost field is rolled up too, so
+    /// leaving that field out of the rollup means it is never computed -- one granularity
+    /// fewer, and every consumer (grid, CSV, XLSX) sees the same result without any of them
+    /// having to know to hide a row.
+    /// </summary>
+    PerLevelWithoutGrandTotal
 }
 
 /// <summary>
@@ -42,20 +54,25 @@ public static class AxisRollup
     /// <param name="subtotalsRequested">The analysis-wide subtotals flag, shared by both axes.</param>
     public static AxisRollupMode ModeFor(int fieldCount, bool totalsRequested, bool subtotalsRequested)
     {
-        if (fieldCount == 0 || !totalsRequested)
+        if (fieldCount == 0)
         {
-            // Subtotals without a grand total is a state the UI can express and this
-            // codebase has never defined (see TASK-0030). Today it produces no rollup at
-            // all, and that behavior is preserved here deliberately rather than guessed at:
-            // emitting per-level rollups and then dropping the grand-total row would be a
-            // new product decision, not a bug fix.
             return AxisRollupMode.None;
         }
 
-        // A single field has no intermediate level to subtotal: its only rollup IS the grand
-        // total, so both modes would emit the same one flag and the same one extra row.
-        // Grouped keeps that case on one code path.
-        return subtotalsRequested && fieldCount > 1 ? AxisRollupMode.PerLevel : AxisRollupMode.Grouped;
+        // A single field has no intermediate level to subtotal -- nothing is grouped beneath
+        // it to total up. Its only possible rollup IS the grand total, so subtotals alone
+        // produce nothing here, and emitting one anyway would duplicate the detail row.
+        if (fieldCount == 1)
+        {
+            return totalsRequested ? AxisRollupMode.Grouped : AxisRollupMode.None;
+        }
+
+        if (!totalsRequested)
+        {
+            return subtotalsRequested ? AxisRollupMode.PerLevelWithoutGrandTotal : AxisRollupMode.None;
+        }
+
+        return subtotalsRequested ? AxisRollupMode.PerLevel : AxisRollupMode.Grouped;
     }
 
     /// <summary>
@@ -65,7 +82,19 @@ public static class AxisRollup
     public static int FlagCountFor(AxisRollupMode mode, int fieldCount) => mode switch
     {
         AxisRollupMode.PerLevel => fieldCount,
+        // The outermost field is left out of the rollup, which is exactly what stops the
+        // grand total existing, so it carries no flag.
+        AxisRollupMode.PerLevelWithoutGrandTotal => fieldCount - 1,
         AxisRollupMode.Grouped => 1,
         _ => 0
     };
+
+    /// <summary>
+    /// Which axis field a flag column describes. Per-level rollups number their flags from
+    /// field 0; a rollup without a grand total starts at field 1, because field 0 is not
+    /// rolled up at all; a grouped rollup's single flag stands for the whole axis and is
+    /// reported against field 0.
+    /// </summary>
+    public static int FieldIndexForFlag(AxisRollupMode mode, int flagOrdinal) =>
+        mode == AxisRollupMode.PerLevelWithoutGrandTotal ? flagOrdinal + 1 : flagOrdinal;
 }

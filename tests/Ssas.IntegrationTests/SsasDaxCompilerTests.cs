@@ -38,6 +38,9 @@ public sealed class SsasDaxCompilerTests
     private static ResolvedFieldItem CategoryRow(int index = 0) =>
         new(ResolvedAxis.Rows, index, "column::Product Category::Product Category Name", AnalysisObjectKind.Column, "Product Category", "Product Category Name", "string", null);
 
+    private static ResolvedFieldItem ProductNameRow(int index = 2) =>
+        new(ResolvedAxis.Rows, index, "column::Product::Product Name", AnalysisObjectKind.Column, "Product", "Product Name", "string", null);
+
     private static ResolvedFieldItem SubcategoryRow(int index = 1) =>
         new(ResolvedAxis.Rows, index, "column::Product Subcategory::Product Subcategory Name", AnalysisObjectKind.Column, "Product Subcategory", "Product Subcategory Name", "string", null);
 
@@ -1120,18 +1123,24 @@ public sealed class SsasDaxCompilerTests
     }
 
     [Fact]
-    public void Compile_SubtotalsWithoutAGrandTotal_StillRollsNothingUp()
+    public void Compile_SubtotalsWithoutAGrandTotal_RollsUpEveryFieldButTheOutermost()
     {
-        // The UI can express this state and the product has never defined it (TASK-0030
-        // reports it rather than guessing). Today it produces no rollup, and this pins that
-        // behavior so a future decision is a deliberate change, not an accident.
+        // The grand total is the row where EVERY field is rolled up, so leaving the outermost
+        // field out of the rollup is what stops it existing -- excluded in the plan, never
+        // computed, rather than filtered out of the result afterwards.
         var analysis = Analysis(
             rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
             totals: new TotalsFlags(Rows: false, Columns: false, Subtotals: true));
 
         var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
 
-        Assert.DoesNotContain("ROLLUP", plan.Dax);
+        Assert.Contains("'Product Category'[Product Category Name]", plan.Dax);
+        Assert.Contains(
+            "ROLLUPADDISSUBTOTAL('Product Subcategory'[Product Subcategory Name], \"__rowTotal1\")",
+            plan.Dax);
+        // Field 0 is grouped by plainly: no flag, so no all-blank row can appear.
+        Assert.DoesNotContain("__rowTotal0", plan.Dax);
+        Assert.DoesNotContain("ROLLUPGROUP", plan.Dax);
     }
 
     [Fact]
@@ -1264,5 +1273,146 @@ public sealed class SsasDaxCompilerTests
             IndexOfKey(plan.Dax, "[__rowTotal0] DESC")
                 < IndexOfKey(plan.Dax, "'Product Subcategory'[Product Subcategory Name] ASC"),
             "a blank member must never tie with the grand total");
+    }
+
+    // --- The fourth totals state: subtotals with no grand total ----------------------
+
+    [Fact]
+    public void Compile_FourthState_OnColumns_FollowsTheSameRule()
+    {
+        var analysis = Analysis(
+            columns: new List<ResolvedFieldItem> { CountryColumn(0), CityColumn(1) },
+            totals: new TotalsFlags(Rows: false, Columns: false, Subtotals: true));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.Contains("ROLLUPADDISSUBTOTAL('Geography'[City], \"__colTotal1\")", plan.Dax);
+        Assert.DoesNotContain("__colTotal0", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_FourthState_OnBothAxes_ExcludesBothGrandTotals()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            columns: new List<ResolvedFieldItem> { CountryColumn(0), CityColumn(1) },
+            totals: new TotalsFlags(Rows: false, Columns: false, Subtotals: true));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.DoesNotContain("__rowTotal0", plan.Dax);
+        Assert.DoesNotContain("__colTotal0", plan.Dax);
+        Assert.Contains("__rowTotal1", plan.Dax);
+        Assert.Contains("__colTotal1", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_FourthState_MixedWithAGrandTotalOnTheOtherAxis()
+    {
+        // The two axes decide independently: Rows wants its grand total, Columns does not.
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            columns: new List<ResolvedFieldItem> { CountryColumn(0), CityColumn(1) },
+            totals: new TotalsFlags(Rows: true, Columns: false, Subtotals: true));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // Rows: per-level with a grand total. Columns: subtotals only.
+        Assert.Contains("__rowTotal0", plan.Dax);
+        Assert.Contains("__rowTotal1", plan.Dax);
+        Assert.DoesNotContain("__colTotal0", plan.Dax);
+        Assert.Contains("__colTotal1", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_FourthState_SingleFieldAxis_RollsNothingUp()
+    {
+        // Nothing is grouped beneath one field, so there is no intermediate level to
+        // subtotal, and a rollup here would duplicate the detail row.
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0) },
+            totals: new TotalsFlags(Rows: false, Columns: false, Subtotals: true));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.DoesNotContain("ROLLUP", plan.Dax);
+        Assert.DoesNotContain("__rowTotal", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_FourthState_ThreeFields_FlagsEveryLevelBelowTheOutermost()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1), ProductNameRow(2) },
+            totals: new TotalsFlags(Rows: false, Columns: false, Subtotals: true));
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.DoesNotContain("__rowTotal0", plan.Dax);
+        Assert.Contains("__rowTotal1", plan.Dax);
+        Assert.Contains("__rowTotal2", plan.Dax);
+        Assert.Equal(2, plan.OutputColumns.Count(c => c.Role == QueryPlanColumnRole.RowTotalFlag));
+        Assert.Equal(
+            new int?[] { 1, 2 },
+            plan.OutputColumns.Where(c => c.Role == QueryPlanColumnRole.RowTotalFlag).Select(c => c.AxisFieldIndex).ToArray());
+    }
+
+    [Fact]
+    public void Compile_FourthState_LabelSortOnADeepField_KeepsThatLevelsSubtotalAhead()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(Rows: false, Columns: false, Subtotals: true)) with
+        {
+            Sorts = new List<ResolvedSortItem>
+            {
+                LabelSort(ResolvedAxis.Rows, "Product Subcategory", "Product Subcategory Name", "desc")
+            }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        // Field 1's own subtotal must still precede field 1's detail rows in both directions.
+        Assert.True(
+            IndexOfKey(plan.Dax, "[__rowTotal1] DESC")
+                < IndexOfKey(plan.Dax, "'Product Subcategory'[Product Subcategory Name] DESC"),
+            "a level's subtotal must lead its own rows whichever way they are sorted");
+    }
+
+    [Fact]
+    public void Compile_FourthState_LabelSortOnTheOutermostField_HasNoStructuralKeyToEmit()
+    {
+        // Field 0 is not rolled up in this mode, so there is no structural row to place ahead
+        // of it -- and no flag column to reference. Referencing one would be a query error.
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(Rows: false, Columns: false, Subtotals: true)) with
+        {
+            Sorts = new List<ResolvedSortItem>
+            {
+                LabelSort(ResolvedAxis.Rows, "Product Category", "Product Category Name", "asc")
+            }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.DoesNotContain("__rowTotal0", plan.Dax);
+        Assert.Contains("'Product Category'[Product Category Name] ASC", plan.Dax);
+    }
+
+    [Fact]
+    public void Compile_FourthState_MeasureSort_KeepsEachLevelsSubtotalAheadOfItsBranch()
+    {
+        var analysis = Analysis(
+            rows: new List<ResolvedFieldItem> { CategoryRow(0), SubcategoryRow(1) },
+            totals: new TotalsFlags(Rows: false, Columns: false, Subtotals: true)) with
+        {
+            Sorts = new List<ResolvedSortItem> { MeasureSort(ResolvedAxis.Rows, "Internet Sales", "Total Sales", "desc") }
+        };
+
+        var plan = new SsasDaxCompiler().Compile(analysis, Metadata(), QueryLimits.CreateDefault());
+
+        Assert.DoesNotContain("[__rowTotal0]", plan.Dax);
+        Assert.Contains("[__rowTotal1] DESC", plan.Dax);
     }
 }

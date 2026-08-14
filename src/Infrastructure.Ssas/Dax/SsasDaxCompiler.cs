@@ -138,10 +138,15 @@ public sealed class SsasDaxCompiler : IDaxCompiler
             return;
         }
 
+        // The flag's alias index is the FIELD it describes, not its position in the flag list.
+        // They differ in PerLevelWithoutGrandTotal, where field 0 is not rolled up and so has
+        // no flag; carrying the field index here is what lets the transformer put each flag
+        // back against the right field.
         var flagCount = AxisRollup.FlagCountFor(mode, fields.Count);
         for (var i = 0; i < flagCount; i++)
         {
-            var alias = isRow ? Naming.RowTotalFlagAlias(i) : Naming.ColumnTotalFlagAlias(i);
+            var fieldIndex = AxisRollup.FieldIndexForFlag(mode, i);
+            var alias = isRow ? Naming.RowTotalFlagAlias(fieldIndex) : Naming.ColumnTotalFlagAlias(fieldIndex);
             outputColumns.Add(new QueryPlanColumn(
                 Naming.AliasReaderName(alias),
                 isRow ? QueryPlanColumnRole.RowTotalFlag : QueryPlanColumnRole.ColumnTotalFlag,
@@ -149,7 +154,7 @@ public sealed class SsasDaxCompiler : IDaxCompiler
                 null,
                 "boolean",
                 null,
-                i));
+                fieldIndex));
         }
 
         var columnRefs = fields.Select(f => DaxIdentifierQuoting.QuoteColumn(f.TableName, f.MemberName)).ToList();
@@ -166,8 +171,21 @@ public sealed class SsasDaxCompiler : IDaxCompiler
             return;
         }
 
+        // PerLevelWithoutGrandTotal leaves the OUTERMOST field out of the rollup and groups by
+        // it plainly. Every intermediate subtotal still comes back -- they are the rows where
+        // the deeper fields are rolled up -- but the all-blank row that would be the grand
+        // total is never produced, because producing it is what rolling up field 0 means.
+        // Excluding it in the plan rather than filtering the result keeps every consumer,
+        // grid and exports alike, seeing exactly the same rows.
+        var firstRolledUpField = mode == AxisRollupMode.PerLevelWithoutGrandTotal ? 1 : 0;
+
+        if (firstRolledUpField == 1)
+        {
+            args.Add(columnRefs[0]);
+        }
+
         var parts = new List<string>();
-        for (var i = 0; i < fields.Count; i++)
+        for (var i = firstRolledUpField; i < fields.Count; i++)
         {
             var alias = isRow ? Naming.RowTotalFlagAlias(i) : Naming.ColumnTotalFlagAlias(i);
             parts.Add(columnRefs[i]);
@@ -242,6 +260,13 @@ public sealed class SsasDaxCompiler : IDaxCompiler
         OrderKey? SubtotalFlagKey(int fieldIndex)
         {
             if (rollupMode == AxisRollupMode.None)
+            {
+                return null;
+            }
+
+            // The outermost field carries no flag when there is no grand total: nothing is
+            // rolled up at that level, so there is no structural row to place ahead of it.
+            if (rollupMode == AxisRollupMode.PerLevelWithoutGrandTotal && fieldIndex == 0)
             {
                 return null;
             }

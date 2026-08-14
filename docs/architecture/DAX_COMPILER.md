@@ -48,14 +48,25 @@ about what a flag means:
 | Off | Off | `None` | plain group-by columns, no flag columns |
 | On | Off | `Grouped` | `ROLLUPADDISSUBTOTAL(ROLLUPGROUP(c1..cN), "__rowTotal0")` — detail rows plus one grand total, ONE flag for the axis |
 | On | On | `PerLevel` | one rollup and one flag per field |
-| Off | On | `None` | undefined by the product; pinned to today's behavior and reported, not decided |
+| Off | On | `PerLevelWithoutGrandTotal` | every field EXCEPT the outermost is rolled up: intermediate subtotals, no all-blank row |
 
 Asking for a rollup per level when only a grand total will be shown makes SSAS compute N+1
 granularities for a result that displays two. Measured on the corporate income statements
 model: 19,085 rows of which 16,148 were discarded, 11-15 s against 2.7 s.
 
-A single-field axis is always `Grouped` — its only rollup IS the grand total, so both modes
-emit identical DAX.
+The two controls are independent and all four states are real. `PerLevelWithoutGrandTotal`
+excludes the grand total in the PLAN rather than filtering it out of the result: the grand
+total IS the row where every field is rolled up, so leaving the outermost field out of the
+rollup means it is never computed. Every consumer — grid, CSV, XLSX — therefore sees the same
+rows without any of them knowing to hide one.
+
+Its flag columns start at field 1, because field 0 is not rolled up and carries no flag. Flags
+travel with the field index they describe (`QueryPlanColumn.AxisFieldIndex`), never with their
+position in the flag list; the transformer places them back by that index.
+
+A single-field axis has nothing grouped beneath it, so it has no intermediate level to
+subtotal: with a grand total it is `Grouped`, and without one it is `None`. Emitting a subtotal
+there would duplicate the detail row.
 
 In `Grouped` mode the axis's single flag is the structural ORDER BY key for EVERY field, not
 only the outermost. An explicit label sort names one specific field, and without this a sort
