@@ -125,8 +125,23 @@ task's own file. Work not tied to a numbered task is in [CHANGELOG.md](CHANGELOG
 - **A query against the corporate model is ~97% SSAS** (TASK-0033). For the 19,085-row
   baseline: SSAS 10.3 s, transformation ~130 ms, serialization and the 13 MB write ~95 ms.
   Two earlier readings that blamed the application pipeline were subtractions, not
-  measurements, and the second was inflated by a slow test client. Response compression is
-  not configured; the payload compresses 22x.
+  measurements, and the second was inflated by a slow test client.
+- **Responses are compressed since TASK-0035**: Brotli at Optimal preferred, gzip at Fastest as
+  fallback, an explicit MIME allow-list, `EnableForHttps = true`. 13,621,003 bytes go out as
+  348,326. Codec CPU is below the noise of a ~1,750 ms per-request baseline. Two traps worth
+  remembering: **Brotli at CompressionLevel.Fastest is WORSE than gzip over HTTP** because
+  quality 1 does not survive a streamed response's flush boundaries -- an isolated codec
+  benchmark says the opposite -- and error bodies were excluded only by middleware ordering
+  until `SsasExceptionHandler` was made to state `application/problem+json` explicitly.
+  `EnableForHttps = true` depends on two invariants written beside it in `Program.cs`: no
+  secret in any compressed body, and no CORS beyond Development. The real-link benefit is
+  still expectation, not evidence, and IIS is guarded by a new `web.config` but unverified.
+- **TASK-0031's "12x" is withdrawn** and the task remeasured (2026-08-18). Under one streaming
+  consumer with a warm cache, incremental loading is **23.7x faster to the first usable
+  screen** (461 ms against 10,949 ms) and **0.9x -- slightly slower -- to reach the same end
+  state** (12,499 ms over 11 requests). At `MaxConcurrentInteractiveQueriesPerUser = 2`, six
+  simultaneous queries give 2 x HTTP 200 and 4 x HTTP 429, so a UI that expands branches in
+  parallel meets that limit. Lazy loading remains unapproved for production.
 - **Metadata is cached per principal and catalog since TASK-0032**, with absolute expiry and
   `MetadataCacheMinutes = 0` to disable. Cache hits are 7-18 ms against 657-2,665 ms for a
   read. Known and accepted: an SSAS authorization change can take up to the TTL to disappear

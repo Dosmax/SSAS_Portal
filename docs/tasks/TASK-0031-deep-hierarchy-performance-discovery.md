@@ -5,12 +5,15 @@
 > **Related:** [README.md](README.md), [BACKLOG.md](BACKLOG.md), [TASK-0030-rollup-shape-follows-subtotals.md](TASK-0030-rollup-shape-follows-subtotals.md), [../architecture/DAX_COMPILER.md](../architecture/DAX_COMPILER.md), [../architecture/ANALYSIS_STATE.md](../architecture/ANALYSIS_STATE.md)
 > **Do not auto-load:** Unrelated tasks, archive, and source reference.
 
-Status: Discovery complete. No production change made. Awaiting the PO's choice.
+Status: Discovery complete and REMEASURED on 2026-08-18. No production change made.
+Lazy loading remains unapproved for production, pending the PO's decision on the new numbers.
+WARNING: every measurement above the "Remeasurement" section was taken with a client that
+buffered the response; the "12x" it reported is withdrawn. Read that section first.
 Owner: Unassigned
 Risk: high if implemented (query lifecycle, result completeness, export consistency)
 Classification: P0 follow-up to TASK-0030
 Created: 2026-08-13
-Updated: 2026-08-13
+Updated: 2026-08-18
 
 ## The question
 
@@ -201,3 +204,89 @@ is worse off than one who waited 20 seconds.
 - The frontend's own rendering cost for 19,085 rows: this discovery measured server and wire
   only. If incremental loading is pursued, the client's render cost belongs in the same
   measurement, because a 13 MB payload has to be parsed and laid out too.
+
+## Remeasurement, 2026-08-18 -- everything above this line was measured with a slow client
+
+Commissioned by the PO after TASK-0033 showed the original comparison was contaminated. **The
+"12x" this document claimed is withdrawn**, along with the 20.7 s monolithic baseline it was
+computed from: that figure was PowerShell's `Invoke-WebRequest` buffering a 13 MB body into a
+string while the server blocked on backpressure, not the server's time.
+
+Nothing below is compared against the old numbers. Both arms were re-run from scratch under
+identical conditions: the same streaming .NET consumer, a warm metadata cache, five warm runs
+per arm, and compression measured both off and on. A per-request correlation id ties each row
+to the server's own stage timings rather than to a subtraction.
+
+### The two arms
+
+**A -- monolithic**, the shape shipping today: 11 levels, 3 measures, subtotals ON, one request.
+
+**B -- incremental session**: one request per expansion, drilling from the collapsed root to
+the deepest level. Levels 1 and 2 query the whole tree (nothing has been drilled into yet);
+from level 3 the user has picked a branch and only that branch is queried.
+
+| | monolithic | incremental |
+|---|---:|---:|
+| requests | 1 | 11 |
+| rows delivered | 19,085 | 2 -> 3,251 per step |
+| time to FIRST usable screen | 10,949 ms | **461 ms** |
+| time to the SAME end state | **10,949 ms** | 12,499 ms |
+| bytes on the wire, uncompressed | 13,620,990 | 7,870,872 |
+| bytes on the wire, Brotli | 348,142 | 278,108 |
+
+Per expansion, uncompressed:
+
+| step | levels | rows | wire | total | SSAS |
+|---|---:|---:|---:|---:|---:|
+| L1 | 1 | 2 | 1,533 | 458 ms | 421 ms |
+| L2 | 2 | 51 | 21,295 | 552 ms | 520 ms |
+| L3 | 3 | 16 | 7,740 | 488 ms | 455 ms |
+| L5 | 5 | 225 | 120,352 | 599 ms | 561 ms |
+| L7 | 7 | 1,047 | 658,768 | 1,055 ms | 1,014 ms |
+| L9 | 9 | 2,149 | 1,453,126 | 1,713 ms | 1,658 ms |
+| L11 | 11 | 3,251 | 2,367,206 | 2,501 ms | 2,438 ms |
+
+### What this actually says
+
+**Incremental loading is 23.7x faster to the first usable screen** -- 461 ms against 10,949 ms
+-- and that is the number worth having. It is also larger than the old, wrong 12x, and it means
+something narrower: *first screen*, not *the whole job*.
+
+**Incremental loading is slightly SLOWER to reach the same end state**: 12,499 ms against
+10,949 ms, a ratio of 0.9x. Eleven requests each pay their own SSAS round trip, and the sum
+exceeds one large query. A user who drills all the way down waits marginally longer in total
+than one who waited once -- while never staring at a blank screen for eleven seconds.
+
+That is the real trade, and the old figure hid it. Incremental loading is not a way to do less
+work; it is a way to stop making the user wait for work they have not asked for yet. Every one
+of the eleven steps returns in 0.46-2.5 s, which is the difference between exploring and
+waiting.
+
+Compression is orthogonal and applies to both arms: 13.6 MB -> 348 KB monolithic,
+7.9 MB -> 278 KB across the session.
+
+### The concurrency limit is a real constraint on any lazy-loading design
+
+`MaxConcurrentInteractiveQueriesPerUser` is 2. Six simultaneous queries from one identity:
+
+```
+HTTP 200: 2 of 6
+HTTP 429: 4 of 6
+```
+
+Eleven sequential expansions are fine. **A UI that expands several branches at once is not** --
+it will collect 429s from its own user's other expansions. Any lazy-loading implementation has
+to either serialize expansions client-side, queue them, or revisit this limit deliberately. It
+is not a detail to discover during implementation.
+
+### Still true, still standing
+
+The prohibition the PO restated is unaffected by any of this: a branch response remains
+forbidden as a source of the global Grand Total, global sort, global Top/Bottom, or global
+truncation. Those are properties of the whole result and cannot be assembled from parts.
+
+### What remains unmeasured
+
+Browser-side download, parse, state construction and first paint -- still needs browser
+automation this environment does not have. The 23.7x above is **server-to-client**, measured at
+the client's socket. It is not a first-paint measurement, and must not be quoted as one.

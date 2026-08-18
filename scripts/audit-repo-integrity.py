@@ -47,6 +47,10 @@ ESSENTIAL = (
     "src/Web/vite.config.ts",
     "src/Web/index.html",
     "src/Api/appsettings.json",
+    # Deployment-shaped, and exactly the kind of single file whose absence nothing else would
+    # notice: without it IIS falls back to whatever the target server was configured with,
+    # which for TASK-0035 means dynamic compression running on top of the application's own.
+    "src/Api/web.config",
 )
 
 

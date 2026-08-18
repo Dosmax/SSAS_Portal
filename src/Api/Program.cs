@@ -1,4 +1,6 @@
+using System.IO.Compression;
 using Microsoft.AspNetCore.Authentication.Negotiate;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using SsasStudio.Api.Correlation;
@@ -125,6 +127,89 @@ builder.Services.AddProblemDetails();
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
 
+// Response compression (TASK-0035, approved off the back of TASK-0033's profile).
+//
+// The crosstab payload is extremely repetitive JSON. Measured over HTTP on the 19,085-row
+// baseline: 13,621,003 bytes go out as 348,326 with Brotli and 632,023 with gzip. Nothing
+// about the content changes -- the client decompresses to a byte-identical payload, proved by
+// an equivalence gate -- so no DTO, contract or frontend change is involved.
+//
+// Be clear about what is proven: the SIZE reduction is measured, the BENEFIT is not. Every
+// measurement available here is loopback, where 13 MB already transfers in 15 ms and
+// compression can only cost. The case for it is a real link -- LAN, VPN, home connection --
+// which this machine has no way to measure over.
+//
+// MIME types are an explicit allow-list rather than ResponseCompressionDefaults.MimeTypes,
+// because what must NOT be compressed matters more here than what must:
+//   - application/problem+json is deliberately absent. Error bodies are the one place where a
+//     compressed-size side channel could say something an attacker does not already know, and
+//     they are small enough that compression would buy nothing anyway.
+//   - XLSX exports are absent. The format is a ZIP container; recompressing it spends CPU to
+//     save nothing.
+//   - text/csv IS included: a large, highly repetitive text export, the same shape of win as
+//     the JSON, and not a category the PO's exclusions cover.
+builder.Services.AddResponseCompression(options =>
+{
+    // Compression over TLS is off by default in ASP.NET Core because of BREACH/CRIME. That
+    // attack needs a response that mixes attacker-chosen text with a secret, plus the ability
+    // to watch sizes across many requests. Leaving this false would make the feature inert in
+    // production, where every deployment is HTTPS -- the only place it was approved to help.
+    //
+    // It is enabled because TWO INVARIANTS hold, and it stops being safe if either stops:
+    //
+    //   1. NO SECRET IN ANY COMPRESSED BODY. Authentication is Negotiate, so no bearer or
+    //      session token is ever serialized. There is no anti-forgery token in a JSON body.
+    //      The metadata contract's physicalKey is an HMAC digest disclosed in full to the
+    //      caller it belongs to -- not a secret FROM that caller -- and the signing key itself
+    //      never leaves PhysicalKeyProtector. A caller only ever receives their own
+    //      SSAS-authorized rows. Adding any secret to a response body invalidates this.
+    //
+    //   2. NO CROSS-ORIGIN PATH TO THE ONE REFLECTION POINT. QueryResult echoes the caller's
+    //      X-Correlation-Id -- attacker-chosen text inside a compressed body, which is
+    //      structurally the shape BREACH needs. Sending a custom header cross-origin requires
+    //      a CORS preflight, and CORS is registered ONLY under IsDevelopment() below;
+    //      production registers no policy, so a browser cannot make that request with the
+    //      user's credentials. Widening CORS means revisiting this decision, not just that
+    //      one.
+    //
+    // Security review established both. See TASK-0035, and the tests that hold invariant 2 in
+    // ResponseCompressionTests.
+    options.EnableForHttps = true;
+
+    options.MimeTypes = new[] { "application/json", "text/json", "text/csv" };
+
+    // Brotli first, so a browser gets it; gzip for anything that does not send "br" -- curl,
+    // PowerShell, an older proxy. A client that sends no Accept-Encoding, or asks for
+    // identity, gets identity; the middleware honors that and does not compress.
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+});
+
+// These two levels are NOT the same tier, and that asymmetry is measured rather than tidy.
+//
+// The obvious configuration -- CompressionLevel.Fastest for both -- makes Brotli WORSE than
+// gzip: 1,194,895 bytes against gzip's 632,022 on the same payload. .NET maps Brotli's Fastest
+// to quality 1, and quality 1 is hurt badly by the flush boundaries that streaming a response
+// necessarily produces. Compressed in one shot the same payload is 383,304 bytes at that
+// level, so an isolated codec benchmark predicts none of this. Only measuring over HTTP does.
+//
+//   over HTTP        gzip Fastest  632,022   brotli Fastest  1,194,895
+//                    brotli Optimal  348,327
+//   in one shot      gzip Fastest  619,955   brotli Fastest    383,304
+//
+// Brotli's Optimal is quality 4, not the quality 11 that "optimal" suggests and that
+// SmallestSize actually selects -- 7.4 SECONDS for this payload, which would be indefensible.
+// Quality 4 costs about 29 ms and survives streaming, so Brotli runs there and gzip stays at
+// its fastest level, where it already gives 22x for about 7 ms.
+//
+// Against the request as a whole, none of this is expensive: five warm runs put server CPU at
+// 1,722-1,788 ms per request whether the response is compressed or not. The codec cost is
+// below that measurement's own noise.
+builder.Services.Configure<BrotliCompressionProviderOptions>(
+    options => options.Level = CompressionLevel.Optimal);
+builder.Services.Configure<GzipCompressionProviderOptions>(
+    options => options.Level = CompressionLevel.Fastest);
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("DevFrontend", policy =>
@@ -152,6 +237,13 @@ app.UseMiddleware<CorrelationIdMiddleware>();
 // see -- the action returns an object and ASP.NET serializes it afterwards. Only /queries and
 // /exports are measured; everything else passes straight through.
 app.UseMiddleware<ResponseWriteTimingMiddleware>();
+
+// Deliberately INSIDE the timing middleware. Order decides what gets counted: the timer
+// installs its counting stream first, compression wraps that counter, so the bytes recorded
+// are the ones that actually go on the wire and the measured serialize-and-write duration
+// includes the compression CPU. Registering it the other way round would report the
+// uncompressed size and hide the cost -- both of them the wrong number.
+app.UseResponseCompression();
 
 app.UseAuthentication();
 app.UseAuthorization();

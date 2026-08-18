@@ -358,6 +358,17 @@ rollback validation.
   Only response compression remains worth considering (22x for 10 ms of CPU), and its benefit
   is argued from compressibility, not measured over a real link.
 
+- **TASK-0035 — Response compression.** DONE, see
+  `docs/tasks/TASK-0035-response-compression.md`. 13,621,003 bytes go out as 348,326 (Brotli)
+  or 632,022 (gzip); the decompressed payload is proved equivalent by a gate that carries its
+  own control. Codec CPU is below the noise of a ~1,750 ms per-request baseline. Two measured
+  surprises: Brotli at CompressionLevel.Fastest is WORSE than gzip over HTTP (1,194,895 bytes)
+  because quality 1 does not survive the flush boundaries of a streamed response — an isolated
+  codec benchmark predicts the opposite — and the first equivalence gate could not fail, since
+  it compared raw bytes across requests that each carry their own correlationId. The real-link
+  benefit remains expectation, not evidence, and IIS double-compression is guarded by a new
+  web.config but not verified against a real IIS.
+
 - **TASK-0034 — Incident: eight source files were never in the repository.** CLOSED, see
   `docs/tasks/TASK-0034-untracked-source-incident.md`. Two unanchored `.gitignore` rules
   (`exports/`, `diagnostics/`) matched four source folders at depth, so eight files — including
@@ -377,11 +388,18 @@ rollback validation.
   the per-user concurrency limiter that `QueriesController` uses; and there is no negative
   authorization test for that endpoint mirroring the existing `GetMetadata` one.
 
-- **TASK-0031 — Make deep hierarchies usable when subtotals ARE wanted.** Discovery COMPLETE,
-  see `docs/tasks/TASK-0031-deep-hierarchy-performance-discovery.md`. It found two
-  application-only wins that precede any lazy-loading decision: the configured metadata cache
-  is not implemented and costs ~700 ms on EVERY request, and serializing the large result
-  costs 9.7 s against SSAS's 11.1 s. Recommendation: do those first, re-measure, then decide.
+- **TASK-0031 — Make deep hierarchies usable when subtotals ARE wanted.** Discovery COMPLETE
+  and REMEASURED 2026-08-18, see
+  `docs/tasks/TASK-0031-deep-hierarchy-performance-discovery.md`. Both application-only wins it
+  originally proposed are now done (metadata cache, TASK-0032; compression, TASK-0035) and its
+  own timing split was wrong — the "9.7 s of serialization" was mostly the metadata read, and
+  the 20.7 s baseline was a buffering HTTP client. **The "12x" is withdrawn.** Remeasured with
+  one streaming consumer and a warm cache: incremental loading is **23.7x faster to the first
+  usable screen** (461 ms against 10,949 ms) and **0.9x — slightly SLOWER — to reach the same
+  end state** (12,499 ms across 11 requests). Also measured: at
+  MaxConcurrentInteractiveQueriesPerUser = 2, six simultaneous queries give 2x HTTP 200 and
+  4x HTTP 429, so any UI that expands branches in parallel meets that limit. Lazy loading is
+  still NOT approved for production.
   Original entry below.
   **User problem:** with subtotals legitimately on, an 11-level hierarchy still takes 13-20
   seconds. TASK-0030 removed the work nobody asked for; this is the work that was asked for,

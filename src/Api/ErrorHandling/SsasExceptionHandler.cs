@@ -45,7 +45,18 @@ public sealed class SsasExceptionHandler : IExceptionHandler
         };
 
         httpContext.Response.StatusCode = status;
-        await httpContext.Response.WriteAsJsonAsync(problem, cancellationToken);
+
+        // The content type is stated explicitly. WriteAsJsonAsync's short overload defaults to
+        // "application/json", which is wrong twice over: RFC 7807 asks for
+        // "application/problem+json" (.claude/rules/backend.md), and TASK-0035's compression
+        // allow-list excludes error bodies BY CONTENT TYPE. Under the default, these responses
+        // were the one class of error the allow-list did not actually cover, and they escaped
+        // compression only because UseExceptionHandler happens to run outside
+        // UseResponseCompression -- safety by pipeline order, which any reordering would undo
+        // silently. Security review found this; the fix is to make the exclusion true rather
+        // than accidental.
+        await httpContext.Response.WriteAsJsonAsync(
+            problem, options: null, contentType: "application/problem+json", cancellationToken);
         return true;
     }
 
