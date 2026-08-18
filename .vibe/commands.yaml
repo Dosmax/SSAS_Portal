@@ -24,6 +24,7 @@ commands:
   security_check: "dotnet list SsasStudio.slnx package --vulnerable --include-transitive"
   dependency_check: "dotnet list SsasStudio.slnx package --vulnerable --include-transitive && cd src/Web && npm audit"
   docs_check: "python scripts/audit-vibe-kit.py"
+  repo_integrity: "python scripts/audit-repo-integrity.py"
 policies:
   shell: auto
   stop_on_failure: true

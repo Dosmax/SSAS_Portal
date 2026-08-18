@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / ".vibe" / "commands.yaml"
-DEFAULT = ["lint", "format_check", "type_check", "test_unit", "build", "docs_check"]
+DEFAULT = ["lint", "format_check", "type_check", "test_unit", "build", "docs_check", "repo_integrity"]
 
 
 def scalar(text: str) -> str:

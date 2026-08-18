@@ -110,10 +110,18 @@ task's own file. Work not tied to a numbered task is in [CHANGELOG.md](CHANGELOG
   Revisit only if interaction complexity outgrows the current approach.
 - TOPN's tie-break behavior for genuinely tied measure values is a documented, non-blocking
   residual gap (see TASK-0005 "Result").
-- **Eight source files were never committed until 2026-08-14** (`1a3f1f9`). `.gitignore`'s
-  unanchored `exports/` and `diagnostics/` rules matched four SOURCE folders, so a clean clone
-  did not build. Rules are anchored to the repository root now. Worth remembering as a class
-  of problem: everything built and every test passed on machines that already had the files.
+- **Eight source files were never committed until 2026-08-14** (`1a3f1f9`, incident closed in
+  TASK-0034). `.gitignore`'s unanchored `exports/` and `diagnostics/` rules matched four
+  SOURCE folders at depth, so a clean clone did not build; among the missing files was the
+  SSAS error-sanitization path that three security reviews had reasoned about. Rules are
+  anchored now, the files were reviewed as new code, and a clean clone was built and tested
+  and agrees with the working tree exactly. `scripts/audit-repo-integrity.py` runs in the
+  commit gate and fails on source that is untracked OR merely matched by an ignore rule; it
+  was proved to fail against the pre-fix state before being trusted. Worth remembering as a
+  class of problem: **every build, suite and audit reads the working tree, so none of them can
+  see that a file is absent from the repository.** `bin/`, `obj/`, `dist/`, `coverage/` and
+  `TestResults/` remain unanchored by necessity, so the audit -- not anchoring -- is what
+  catches the next one.
 - **A query against the corporate model is ~97% SSAS** (TASK-0033). For the 19,085-row
   baseline: SSAS 10.3 s, transformation ~130 ms, serialization and the 13 MB write ~95 ms.
   Two earlier readings that blamed the application pipeline were subtractions, not

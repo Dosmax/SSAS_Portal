@@ -358,6 +358,25 @@ rollback validation.
   Only response compression remains worth considering (22x for 10 ms of CPU), and its benefit
   is argued from compressibility, not measured over a real link.
 
+- **TASK-0034 — Incident: eight source files were never in the repository.** CLOSED, see
+  `docs/tasks/TASK-0034-untracked-source-incident.md`. Two unanchored `.gitignore` rules
+  (`exports/`, `diagnostics/`) matched four source folders at depth, so eight files — including
+  the SSAS error-sanitization path that three security reviews had reasoned about — were never
+  committed and a clean clone did not build. Every build, suite and audit passed throughout,
+  because all of them read the working tree. Rules anchored, files committed and reviewed as
+  new code, clean clone built and tested, and `scripts/audit-repo-integrity.py` added to the
+  commit gate; it was proved to fail against the pre-fix state before being trusted.
+
+  **Follow-ups from reviewing the eight files** (pre-existing behavior, none blocking):
+  `AdomdConnectionException` is classified as `ConnectionFailed` without the message-based
+  sub-classification the other ADOMD exception shapes get, so an access-denied at connection
+  time reads as a 503 rather than a denial; `SsasErrorCode.ModelChanged` is wired end to end
+  but no code path ever returns it, and BACKEND.md's "memory" category has no code at all; the
+  access-denied match requires both "access" and "denied" in the message, which common SSAS
+  phrasing ("does not have access to") would miss; `POST /reference-query` does not go through
+  the per-user concurrency limiter that `QueriesController` uses; and there is no negative
+  authorization test for that endpoint mirroring the existing `GetMetadata` one.
+
 - **TASK-0031 — Make deep hierarchies usable when subtotals ARE wanted.** Discovery COMPLETE,
   see `docs/tasks/TASK-0031-deep-hierarchy-performance-discovery.md`. It found two
   application-only wins that precede any lazy-loading decision: the configured metadata cache
