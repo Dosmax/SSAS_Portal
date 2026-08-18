@@ -150,8 +150,22 @@ task's own file. Work not tied to a numbered task is in [CHANGELOG.md](CHANGELOG
 
 ## Next action
 
-No task is in flight, and every remaining gate needs a decision this project cannot make
-unilaterally. Next work is user-prioritized; open candidates in rough order of value:
+No task is in flight. Two decisions are waiting on the PO, and both have their evidence
+already gathered — read the linked documents rather than re-measuring:
+
+0. **Lazy loading: approve, reject, or scope.** TASK-0031 is remeasured and comparable now.
+   Incremental loading is 23.7x faster to the first usable screen and 0.9x — slightly SLOWER —
+   to reach the same end state, over 11 requests instead of 1. The trade is "stop making the
+   user wait for work they have not asked for", not "do less work". A hard constraint came out
+   of the same measurement: at `MaxConcurrentInteractiveQueriesPerUser = 2`, six simultaneous
+   queries give 2 x 200 and 4 x 429, so any UI that expands branches in parallel needs
+   client-side serialization, a queue, or a deliberate change to that limit. Still forbidden as
+   a source of the global Grand Total, sort, Top/Bottom or truncation.
+0b. **IIS double-compression check at the deployment gate.** `src/Api/web.config` sets
+   `doDynamicCompression="false"`, which is correct by documented behavior and unverified
+   against a real IIS. Confirm one `Content-Encoding` on the wire and a correct decompression.
+
+Then, open candidates in rough order of value:
 
 1. **Prove or rule out Kerberos constrained delegation** in a domain-joined environment —
    the one open item that can invalidate the security model in production, and it unblocks
@@ -163,3 +177,8 @@ unilaterally. Next work is user-prioritized; open candidates in rough order of v
 5. Further user-requested features.
 
 `.vibe/commands.yaml` holds verified commands — read it rather than re-detecting them.
+
+`tools/measure-pipeline/` reproduces every payload, compression and lazy-loading number in
+TASK-0031, TASK-0033 and TASK-0035. It is outside the solution on purpose. Use it rather
+than writing a fresh probe: three earlier readings of the same cost were wrong, two because
+a subtraction was treated as a measurement and one because the HTTP client buffered.
